@@ -1,6 +1,7 @@
 ﻿const express = require('express');
 const http = require('http');
 const path = require('path');
+const fs = require('fs');
 const { Server } = require('socket.io');
 
 const app = express();
@@ -13,14 +14,31 @@ const io = new Server(server, {
 });
 
 app.use(express.json());
-const PUBLIC_DIR = path.join(__dirname, '..', 'public');
-console.log('📂 Serving static from:', PUBLIC_DIR);
-console.log('📄 index.html exists?', require('fs').existsSync(path.join(PUBLIC_DIR, 'index.html')));
 
-app.use(express.static(PUBLIC_DIR));
-app.get('/', (req, res) => {
-  res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
-});
+// Find the public folder automatically (works both locally and on Railway)
+const candidates = [
+  path.join(__dirname, '..', 'public'),
+  path.join(__dirname, 'public'),
+  path.join(process.cwd(), 'public'),
+  path.join(process.cwd(), '..', 'public')
+];
+
+let PUBLIC_DIR = null;
+for (const dir of candidates) {
+  const idx = path.join(dir, 'index.html');
+  console.log('Checking:', dir, '→ index.html exists?', fs.existsSync(idx));
+  if (fs.existsSync(idx)) { PUBLIC_DIR = dir; break; }
+}
+
+if (!PUBLIC_DIR) {
+  console.error('❌ Could not find public/index.html in any expected location!');
+} else {
+  console.log('✅ Serving static from:', PUBLIC_DIR);
+  app.use(express.static(PUBLIC_DIR));
+  app.get('/', (req, res) => {
+    res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+  });
+}
 
 
 // ============================================================
