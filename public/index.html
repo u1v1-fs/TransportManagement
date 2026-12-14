@@ -9,13 +9,65 @@
 <body class="landing">
   <div class="landing-card">
     <h1>🚌 School Transport System</h1>
-    <p>Choose your portal:</p>
+    <p>Choose your portal and login:</p>
     <div class="portal-grid">
-      <a href="dashboard.html" class="portal-btn dashboard">📊 Dashboard</a>
-      <a href="admin.html"     class="portal-btn admin">⚙️ Admin</a>
-      <a href="driver.html"    class="portal-btn driver">🚐 Driver</a>
-      <a href="student.html"   class="portal-btn student">🎒 Student / Parent</a>
+      <button class="portal-btn dashboard" onclick="go('dashboard')">📊 Dashboard</button>
+      <button class="portal-btn admin"     onclick="go('admin')">⚙️ Admin</button>
+      <button class="portal-btn driver"    onclick="go('driver')">🚐 Driver</button>
+      <button class="portal-btn student"   onclick="go('student')">🎒 Student</button>
     </div>
+    <div id="quick-login" style="margin-top:16px"></div>
   </div>
+
+  <script src="js/auth.js"></script>
+  <script>
+    function renderQuickLogin() {
+      const container = document.getElementById('quick-login');
+      const lastDriver  = getLastId('driver');
+      const lastStudent = getLastId('student');
+      let html = '';
+
+      if (lastDriver) {
+        html += `<button class="btn success" style="width:100%;margin-bottom:8px" onclick="quickLogin('driver','${lastDriver}')">
+          ▶ Continue as Driver (${lastDriver})
+        </button>`;
+      }
+      if (lastStudent) {
+        html += `<button class="btn" style="width:100%;margin-bottom:8px" onclick="quickLogin('student','${lastStudent}')">
+          ▶ Continue as Student (${lastStudent})
+        </button>`;
+      }
+      container.innerHTML = html;
+    }
+
+    async function quickLogin(role, id) {
+      try {
+        await login(role, id);
+        window.location.href = role + '.html';
+      } catch (e) { alert(e.message); }
+    }
+
+    async function go(role) {
+      if (role === 'admin' || role === 'dashboard') {
+        try {
+          await login(role, role);
+          window.location.href = role + '.html';
+        } catch (e) { alert(e.message); }
+        return;
+      }
+
+      const lastId = getLastId(role);
+      const promptText = `Enter your ${role === 'driver' ? 'Driver ID' : 'Student ID'}:`;
+      const id = prompt(promptText, lastId); // pre-fills last ID
+      if (!id) return;
+
+      try {
+        await login(role, id.trim());
+        window.location.href = role + '.html';
+      } catch (e) { alert(e.message); }
+    }
+
+    renderQuickLogin();
+  </script>
 </body>
 </html>

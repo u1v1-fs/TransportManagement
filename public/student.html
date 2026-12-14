@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Student / Parent – School Transport</title>
+  <title>Student – School Transport</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="css/style.css" />
 </head>
@@ -15,13 +15,11 @@
     </div>
     <div class="layout">
       <aside class="sidebar">
-        <h2>My Bus</h2>
-        <div class="stat-box"><div class="label">Vehicle</div><div class="value" id="bus-id" style="font-size:1.1rem">BUS-01</div></div>
-        <div class="stat-box"><div class="label">Route</div><div class="value" id="route-name" style="font-size:.95rem">—</div></div>
-        <div class="stat-box"><div class="label">Status</div><div class="value" id="bus-status" style="font-size:.95rem">Waiting for GPS…</div></div>
-        <div class="stat-box"><div class="label">Speed</div><div class="value" id="speed" style="font-size:.95rem">—</div></div>
-        <h2 style="margin-top:20px">Stops</h2>
-        <div id="stops-list"></div>
+        <div class="stat-box"><div class="label">Student</div><div class="value" id="student-id" style="font-size:1rem">—</div></div>
+        <div class="stat-box"><div class="label">Vehicle</div><div class="value" id="bus-id" style="font-size:1rem">—</div></div>
+        <div class="stat-box"><div class="label">Status</div><div class="value" id="bus-status" style="font-size:.9rem">Waiting for GPS…</div></div>
+        <div class="stat-box"><div class="label">Speed</div><div class="value" id="speed" style="font-size:.9rem">—</div></div>
+        <button class="btn" id="share-btn" style="width:100%;margin-top:10px">📍 Share my location with driver</button>
       </aside>
       <div class="map-wrap"><div id="map"></div></div>
     </div>
@@ -29,6 +27,7 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="/socket.io/socket.io.js"></script>
+  <script src="js/auth.js"></script>
   <script src="js/socket-client.js"></script>
   <script src="js/student.js"></script>
 </body>

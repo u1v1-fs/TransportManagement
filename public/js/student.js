@@ -1,37 +1,36 @@
-﻿const MY_BUS = 'BUS-01';
-const STUDENT_ID = 'student-001';
+﻿if (!requireAuth('student')) throw new Error('not logged in');
+addLogoutButton();
 
-const map = L.map('map').setView([17.2778, 78.4962], 13);
+const profile    = getProfile();
+const STUDENT_ID = profile.id;
+const BUS_ID     = profile.busId || 'BUS-01';
+
+document.getElementById('student-id').textContent = STUDENT_ID;
+document.getElementById('bus-id').textContent     = BUS_ID;
+
+const map = L.map('map').setView([17.2778, 78.4962], 14);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '© OpenStreetMap contributors'
 }).addTo(map);
 
-let marker, livePoly;
-const livePath = [];
-
-document.getElementById('bus-id').textContent = MY_BUS;
+let busMarker    = null;
+let livePoly     = null;
+let livePath     = [];
+let studentWatch = null;
 
 const socket = connectSocket('student', STUDENT_ID);
-socket.on('connect', () => {
-  setConnectionUI(true);
-  socket.emit('subscribe-bus', MY_BUS);
-});
+socket.on('connect', () => setConnectionUI(true));
 socket.on('disconnect', () => setConnectionUI(false));
 
-socket.on('route-info', (route) => {
-  document.getElementById('route-name').textContent = route.name;
-  document.getElementById('stops-list').innerHTML =
-    '<p style="color:#94a3b8;font-size:.85rem">Waiting for live route…</p>';
-});
-
 socket.on('location-update', (loc) => {
+  if (loc.busId !== BUS_ID) return;
   const ll = [loc.lat, loc.lng];
 
-  if (!marker) {
-    marker = L.marker(ll, { icon: makeBusIcon() }).addTo(map);
+  if (!busMarker) {
+    busMarker = L.marker(ll, { icon: makeBusIcon() }).addTo(map);
     map.setView(ll, 15);
   } else {
-    marker.setLatLng(ll);
+    busMarker.setLatLng(ll);
     map.panTo(ll);
   }
 
@@ -40,14 +39,33 @@ socket.on('location-update', (loc) => {
   if (livePoly) map.removeLayer(livePoly);
   livePoly = L.polyline(livePath, { color: '#22c55e', weight: 3 }).addTo(map);
 
-  document.getElementById('stops-list').innerHTML =
-    `<div class="list-item"><div>
-      <div class="name">Live position</div>
-      <div class="meta">${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}</div>
-    </div></div>`;
-
   document.getElementById('bus-status').textContent =
     'Updated ' + new Date(loc.ts).toLocaleTimeString();
   document.getElementById('speed').textContent =
     Math.round(loc.speed) + ' km/h';
 });
+
+// Share student location with driver
+document.getElementById('share-btn').onclick = () => {
+  if (!navigator.geolocation) return alert('Geolocation not supported.');
+  if (!socket?.connected) return alert('Not connected.');
+
+  if (studentWatch !== null) {
+    navigator.geolocation.clearWatch(studentWatch);
+    studentWatch = null;
+    document.getElementById('share-btn').textContent = '📍 Share my location with driver';
+    return;
+  }
+
+  studentWatch = navigator.geolocation.watchPosition(
+    (pos) => {
+      socket.emit('student-location', {
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude
+      });
+    },
+    (err) => console.error('Student GPS error:', err),
+    { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+  );
+  document.getElementById('share-btn').textContent = '⏹ Stop sharing';
+};

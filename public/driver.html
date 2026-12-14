@@ -11,18 +11,18 @@
   <div class="app">
     <div class="topbar">
       <h1>🚐 Driver</h1>
-      <span class="badge">
-        <span class="dot" id="conn-dot"></span>
-        <span id="conn-text">Connecting…</span>
-      </span>
+      <span class="badge"><span class="dot" id="conn-dot"></span><span id="conn-text">Connecting…</span></span>
     </div>
     <div class="layout">
       <aside class="sidebar">
+        <div class="stat-box"><div class="label">Driver</div><div class="value" id="driver-id" style="font-size:1rem">—</div></div>
+        <div class="stat-box"><div class="label">Vehicle</div><div class="value" id="bus-id" style="font-size:1rem">—</div></div>
         <div class="status-banner off" id="status-banner">⚪ Trip not started</div>
         <button class="btn success" id="start-btn" style="width:100%;margin-bottom:10px" disabled>▶ Start Trip</button>
         <button class="btn danger"  id="stop-btn"  style="width:100%;margin-bottom:20px" disabled>■ Stop Trip</button>
-        <div class="stat-box"><div class="label">Vehicle</div><div class="value" id="bus-id" style="font-size:1.1rem">—</div></div>
-        <div class="stat-box"><div class="label">Speed</div><div class="value" id="speed" style="font-size:1.1rem">0 km/h</div></div>
+        <h2>Students on my bus</h2>
+        <div id="students-list"><p style="color:#94a3b8;font-size:.85rem">No trackable students.</p></div>
+        <div class="stat-box"><div class="label">Speed</div><div class="value" id="speed" style="font-size:1rem">0 km/h</div></div>
         <div class="stat-box"><div class="label">Last GPS</div><div class="value" id="last-gps" style="font-size:.85rem">—</div></div>
       </aside>
       <div class="map-wrap"><div id="map"></div></div>
@@ -31,6 +31,7 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="/socket.io/socket.io.js"></script>
+  <script src="js/auth.js"></script>
   <script src="js/socket-client.js"></script>
   <script src="js/driver.js"></script>
 </body>
