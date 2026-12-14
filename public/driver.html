@@ -1,0 +1,37 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Driver – School Transport</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <h1>🚐 Driver</h1>
+      <span class="badge">
+        <span class="dot" id="conn-dot"></span>
+        <span id="conn-text">Connecting…</span>
+      </span>
+    </div>
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="status-banner off" id="status-banner">⚪ Trip not started</div>
+        <button class="btn success" id="start-btn" style="width:100%;margin-bottom:10px" disabled>▶ Start Trip</button>
+        <button class="btn danger"  id="stop-btn"  style="width:100%;margin-bottom:20px" disabled>■ Stop Trip</button>
+        <div class="stat-box"><div class="label">Vehicle</div><div class="value" id="bus-id" style="font-size:1.1rem">—</div></div>
+        <div class="stat-box"><div class="label">Speed</div><div class="value" id="speed" style="font-size:1.1rem">0 km/h</div></div>
+        <div class="stat-box"><div class="label">Last GPS</div><div class="value" id="last-gps" style="font-size:.85rem">—</div></div>
+      </aside>
+      <div class="map-wrap"><div id="map"></div></div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="js/socket-client.js"></script>
+  <script src="js/driver.js"></script>
+</body>
+</html>

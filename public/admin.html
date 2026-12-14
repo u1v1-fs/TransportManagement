@@ -1,0 +1,32 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin – School Transport</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <h1>⚙️ Admin Management</h1>
+      <span class="badge"><span class="dot" id="conn-dot"></span><span id="conn-text">Connecting…</span></span>
+    </div>
+    <div class="layout">
+      <aside class="sidebar">
+        <h2>Buses & Routes</h2>
+        <div id="routes-list"></div>
+        <h2 style="margin-top:20px">Live Positions</h2>
+        <div id="live-list"></div>
+      </aside>
+      <div class="map-wrap"><div id="map"></div></div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="js/socket-client.js"></script>
+  <script src="js/admin.js"></script>
+</body>
+</html>

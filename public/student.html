@@ -1,0 +1,35 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Student / Parent – School Transport</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <h1>🎒 My School Bus</h1>
+      <span class="badge"><span class="dot" id="conn-dot"></span><span id="conn-text">Connecting…</span></span>
+    </div>
+    <div class="layout">
+      <aside class="sidebar">
+        <h2>My Bus</h2>
+        <div class="stat-box"><div class="label">Vehicle</div><div class="value" id="bus-id" style="font-size:1.1rem">BUS-01</div></div>
+        <div class="stat-box"><div class="label">Route</div><div class="value" id="route-name" style="font-size:.95rem">—</div></div>
+        <div class="stat-box"><div class="label">Status</div><div class="value" id="bus-status" style="font-size:.95rem">Waiting for GPS…</div></div>
+        <div class="stat-box"><div class="label">Speed</div><div class="value" id="speed" style="font-size:.95rem">—</div></div>
+        <h2 style="margin-top:20px">Stops</h2>
+        <div id="stops-list"></div>
+      </aside>
+      <div class="map-wrap"><div id="map"></div></div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="js/socket-client.js"></script>
+  <script src="js/student.js"></script>
+</body>
+</html>
