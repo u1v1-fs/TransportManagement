@@ -1,4 +1,5 @@
-﻿const SERVER_URL = window.location.origin;
+﻿const SERVER_URL = "https://transport-management.up.railway.app";
+const SERVER_URL = window.location.origin;
 
 function connectSocket(role, userId, busId) {
   const params = { role };

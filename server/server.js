@@ -13,7 +13,15 @@ const io = new Server(server, {
 });
 
 app.use(express.json());
-app.use(express.static(path.join(__dirname, '..', 'public')));
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+console.log('📂 Serving static from:', PUBLIC_DIR);
+console.log('📄 index.html exists?', require('fs').existsSync(path.join(PUBLIC_DIR, 'index.html')));
+
+app.use(express.static(PUBLIC_DIR));
+app.get('/', (req, res) => {
+  res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+});
+
 
 // ============================================================
 // IN-MEMORY DATABASE
