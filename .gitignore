@@ -1,4 +1,5 @@
 ﻿node_modules/
 server/node_modules/
+server/data/
 package-lock.json
 .env
