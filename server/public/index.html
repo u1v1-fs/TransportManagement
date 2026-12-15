@@ -4,55 +4,42 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>School Transport System</title>
-  <link rel="icon" href="/icon-192.png" type="image/png" />
   <link rel="stylesheet" href="css/style.css" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon-192.png" type="image/png" />
+  <meta name="theme-color" content="#1e293b" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
   <style>
-    .login-box {
-      margin: 16px 0 10px;
-      text-align: left;
-    }
-    .login-box label {
-      display: block;
-      font-size: 0.75rem;
-      color: #94a3b8;
-      margin: 8px 0 4px;
-    }
+    .login-box { margin: 16px 0 10px; text-align: left; }
+    .login-box label { display: block; font-size: 0.75rem; color: #94a3b8; margin: 8px 0 4px; }
     .login-box input {
-      width: 100%;
-      padding: 9px 11px;
-      border-radius: 8px;
-      border: 1px solid #475569;
-      background: #0f172a;
-      color: #e2e8f0;
-      font-size: 0.9rem;
+      width: 100%; padding: 9px 11px; border-radius: 8px;
+      border: 1px solid #475569; background: #0f172a; color: #e2e8f0; font-size: 0.9rem;
     }
-    .login-box input:focus {
-      outline: none;
-      border-color: #3b82f6;
-    }
-    .login-btn {
-      width: 100%;
-      margin-top: 12px;
-    }
-    #portal-grid {
-      display: none;
-    }
-    #portal-grid.visible {
-      display: grid;
-    }
-    .user-badge {
-      font-size: 0.8rem;
-      color: #94a3b8;
-      margin-top: 12px;
+    .login-box input:focus { outline: none; border-color: #3b82f6; }
+    .login-btn { width: 100%; margin-top: 12px; }
+    #portal-grid { display: none; }
+    #portal-grid.visible { display: grid; }
+    .user-badge { font-size: 0.8rem; color: #94a3b8; margin-top: 12px; }
+    .brand-logo {
+      display: block;
+      margin: 0 auto 12px auto;
+      width: 110px;
+      height: 110px;
+      border-radius: 14px;
+      object-fit: cover;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.4);
     }
   </style>
 </head>
 <body class="landing">
   <div class="landing-card">
+    <img src="/icon-192.png" alt="U1V1 Logo" class="brand-logo" />
     <h1>🚌 School Transport System</h1>
     <p>Enter username to continue:</p>
 
-    <!-- Username / password input -->
     <div class="login-box" id="login-box">
       <label for="username">Username</label>
       <input type="text" id="username" placeholder="Enter username" autocomplete="off" />
@@ -61,7 +48,6 @@
       <button class="btn login-btn" id="login-submit">Continue</button>
     </div>
 
-    <!-- Portal buttons (shown after username submitted) -->
     <div class="portal-grid" id="portal-grid">
       <button class="portal-btn dashboard" onclick="go('dashboard')">📊 Dashboard</button>
       <button class="portal-btn admin" id="admin-btn" onclick="go('admin')">⚙️ Admin</button>
@@ -75,7 +61,6 @@
 
   <script src="js/auth.js"></script>
   <script>
-    // Name built from char codes so it doesn't appear as plain text in HTML source
     const HABIB = String.fromCharCode(72, 97, 98, 105, 98);
 
     function isHabib(u) {
@@ -90,23 +75,14 @@
       grid.classList.add('visible');
       document.getElementById('login-box').style.display = 'none';
 
-      if (isHabib(username)) {
-        adminBtn.style.display = 'block'; // show Admin
-      } else {
-        adminBtn.style.display = 'none';  // hide Admin
-      }
-
+      adminBtn.style.display = isHabib(username) ? 'block' : 'none';
       badge.textContent = `User: ${username}`;
       renderQuickLogin();
     }
 
     function handleContinue() {
       const u = document.getElementById('username').value.trim();
-      if (!u) {
-        alert('Please enter a username');
-        return;
-      }
-      // Password is ignored — any value works
+      if (!u) return alert('Please enter a username');
       localStorage.setItem('transport_username', u);
       showPortals(u);
     }
@@ -116,7 +92,6 @@
       const lastDriver  = getLastId('driver');
       const lastStudent = getLastId('student');
       let html = '';
-
       if (lastDriver) {
         html += `<button class="btn success" style="width:100%;margin-bottom:8px" onclick="quickLogin('driver','${lastDriver}')">
           ▶ Continue as Driver (${lastDriver})
@@ -131,50 +106,46 @@
     }
 
     async function quickLogin(role, id) {
-      try {
-        await login(role, id);
-        window.location.href = role + '.html';
-      } catch (e) { alert(e.message); }
+      try { await login(role, id); window.location.href = role + '.html'; }
+      catch (e) { alert(e.message); }
     }
 
     async function go(role) {
       if (role === 'admin' || role === 'dashboard') {
         const stored = (localStorage.getItem('transport_username') || '').trim();
         if (role === 'admin' && !isHabib(stored)) {
-          alert('Admin access is restricted.');
-          return;
+          return alert('Admin access is restricted.');
         }
-        try {
-          await login(role, role);
-          window.location.href = role + '.html';
-        } catch (e) { alert(e.message); }
+        try { await login(role, role); window.location.href = role + '.html'; }
+        catch (e) { alert(e.message); }
         return;
       }
 
       const lastId = getLastId(role);
-      const promptText = `Enter your ${role === 'driver' ? 'Driver ID' : 'Student ID'}:`;
-      const id = prompt(promptText, lastId);
+      const id = prompt(`Enter your ${role === 'driver' ? 'Driver ID' : 'Student ID'}:`, lastId);
       if (!id) return;
 
-      try {
-        await login(role, id.trim());
-        window.location.href = role + '.html';
-      } catch (e) { alert(e.message); }
+      try { await login(role, id.trim()); window.location.href = role + '.html'; }
+      catch (e) { alert(e.message); }
     }
 
     document.getElementById('login-submit').onclick = handleContinue;
 
-    // Pre-fill last username
     const savedUser = localStorage.getItem('transport_username');
     if (savedUser) {
       document.getElementById('username').value = savedUser;
       showPortals(savedUser);
-    } else {
-      document.getElementById('portal-grid').classList.remove('visible');
     }
   </script>
 
-  <!-- Footer credit (name encoded, no plain text in HTML) -->
+  <!-- Service Worker for PWA -->
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js'));
+    }
+  </script>
+
+  <!-- Footer Credit -->
   <script>
     (function addFooterCredit() {
       var n = String.fromCharCode(72, 97, 98, 105, 98);
@@ -183,22 +154,6 @@
       f.innerHTML = 'Prepared by <strong style="color:#38bdf8;">' + n + '</strong>, Jazak Allahu Khayran';
       document.body.appendChild(f);
     })();
-  </script>
-  <link rel="manifest" href="/manifest.json" />
-  <meta name="theme-color" content="#1e293b" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="School Bus" />
-  <link rel="apple-touch-icon" href="/icon-192.png" />
-    <script>
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js').catch((err) => {
-          console.warn('Service Worker registration failed:', err);
-        });
-      });
-    }
   </script>
 </body>
 </html>
