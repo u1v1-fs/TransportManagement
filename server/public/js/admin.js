@@ -65,7 +65,10 @@ function renderBuses(buses) {
 function renderStudents(students) {
   document.getElementById('students-list').innerHTML = students.map(s => `
     <div class="list-item">
-      <div><div class="name">${s.name || s.id}</div><div class="meta">ID: ${s.id} · Bus: ${s.busId || '—'} · ${s.allowDriverTrack ? '✅' : '❌'}</div></div>
+      <div>
+        <div class="name">${s.name || s.id}</div>
+        <div class="meta">ID: ${s.id} · Bus: ${s.busId || '—'} · Stop: ${s.stopId ? '#' + s.stopId : '—'} · ${s.allowDriverTrack ? '✅' : '❌'}</div>
+      </div>
       <div class="item-actions">
         <button class="edit-btn" onclick="editStudent('${s.id}')">✎</button>
         <button class="del-btn" onclick="removeStudent('${s.id}')">✕</button>
@@ -91,6 +94,16 @@ function driverOptions(selected) {
   return `<option value="">— none —</option>` +
     masterState.drivers.map(d =>
       `<option value="${d.id}" ${d.id === selected ? 'selected' : ''}>${d.id} – ${d.name}</option>`).join('');
+}
+
+async function loadStopOptions(busId, selectedStopId) {
+  if (!busId) return `<option value="">— no bus selected —</option>`;
+  const r = await fetch(`/api/stops/${encodeURIComponent(busId)}`);
+  const stops = await r.json();
+  if (!stops.length) return `<option value="">— no stops for this bus —</option>`;
+  return `<option value="">— none (use all stops) —</option>` + stops.map(s =>
+    `<option value="${s.id}" ${Number(s.id) === Number(selectedStopId) ? 'selected' : ''}>${s.name}</option>`
+  ).join('');
 }
 
 // ---------- DRIVER CRUD ----------
@@ -178,27 +191,38 @@ window.removeBus = async (id) => {
 };
 
 // ---------- STUDENT CRUD ----------
-window.addStudent = () => openModal(`
-  <h2>Add Student</h2>
-  <label>Student ID</label><input type="text" id="f-id" placeholder="STU-003" />
-  <label>Name</label><input type="text" id="f-name" placeholder="Student name" />
-  <label>Assign Bus</label><select id="f-bus">${busOptions('')}</select>
-  <div class="checkbox-row">
-    <input type="checkbox" id="f-allow" checked />
-    <label for="f-allow" style="margin:0">Allow driver to see location</label>
-  </div>
-  <div class="modal-actions">
-    <button class="btn ghost" onclick="closeModal()">Cancel</button>
-    <button class="btn" onclick="submitStudent()">Save</button>
-  </div>`);
+window.addStudent = async () => {
+  const busId = masterState.buses[0]?.id || '';
+  const stopOpts = await loadStopOptions(busId, null);
+  openModal(`
+    <h2>Add Student</h2>
+    <label>Student ID</label><input type="text" id="f-id" placeholder="STU-003" />
+    <label>Name</label><input type="text" id="f-name" placeholder="Student name" />
+    <label>Assign Bus</label>
+    <select id="f-bus" onchange="refreshStopOptions()">${busOptions('')}</select>
+    <label>Home Stop (for ETA)</label>
+    <select id="f-stop">${stopOpts}</select>
+    <div class="checkbox-row">
+      <input type="checkbox" id="f-allow" checked />
+      <label for="f-allow" style="margin:0">Allow driver to see location</label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitStudent()">Save</button>
+    </div>`);
+};
 
-window.editStudent = (id) => {
+window.editStudent = async (id) => {
   const s = masterState.students.find(x => x.id === id); if (!s) return;
+  const stopOpts = await loadStopOptions(s.busId || '', s.stopId || null);
   openModal(`
     <h2>Edit Student</h2>
     <label>Student ID</label><input type="text" id="f-id" value="${s.id}" disabled />
     <label>Name</label><input type="text" id="f-name" value="${s.name || ''}" />
-    <label>Assign Bus</label><select id="f-bus">${busOptions(s.busId || '')}</select>
+    <label>Assign Bus</label>
+    <select id="f-bus" onchange="refreshStopOptions()">${busOptions(s.busId || '')}</select>
+    <label>Home Stop (for ETA)</label>
+    <select id="f-stop">${stopOpts}</select>
     <div class="checkbox-row">
       <input type="checkbox" id="f-allow" ${s.allowDriverTrack ? 'checked' : ''} />
       <label for="f-allow" style="margin:0">Allow driver to see location</label>
@@ -209,15 +233,23 @@ window.editStudent = (id) => {
     </div>`);
 };
 
+window.refreshStopOptions = async () => {
+  const busId = document.getElementById('f-bus')?.value;
+  const sel   = document.getElementById('f-stop');
+  if (!sel) return;
+  sel.innerHTML = await loadStopOptions(busId, null);
+};
+
 window.submitStudent = async () => {
   const id = document.getElementById('f-id').value.trim();
   const name = document.getElementById('f-name').value.trim();
   const busId = document.getElementById('f-bus').value || null;
+  const stopId = document.getElementById('f-stop')?.value || null;
   const allowDriverTrack = document.getElementById('f-allow').checked;
   if (!id) return window.alert('Student ID required');
   await fetch('/api/students', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id, name, busId, allowDriverTrack })
+    body: JSON.stringify({ id, name, busId, allowDriverTrack, stopId })
   });
   closeModal(); loadState();
 };
@@ -481,7 +513,8 @@ async function refreshDbInfo() {
       <div>🚏 Stops: ${d.counts.stops}</div>
       <div>🛣 Locations: ${d.counts.locations}</div>
       <div>🧭 Trips: ${d.counts.trips}</div>
-      <div>🆘 SOS: ${d.counts.sos ?? 0}</div>`;
+      <div>🆘 SOS: ${d.counts.sos ?? 0}</div>
+      <div>🔔 Push subs: ${d.counts.pushSubscriptions ?? 0}</div>`;
 
     const expEl = document.getElementById('db-exports');
     if (d.exports && d.exports.length) {

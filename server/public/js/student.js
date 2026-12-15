@@ -4,6 +4,7 @@ addLogoutButton();
 const profile    = getProfile();
 const STUDENT_ID = profile.id;
 const BUS_ID     = profile.busId || 'BUS-01';
+const HOME_STOP  = profile.homeStop || null;
 
 document.getElementById('student-id').textContent = STUDENT_ID;
 document.getElementById('bus-id').textContent     = BUS_ID;
@@ -19,15 +20,20 @@ window.addEventListener('resize', () => map.invalidateSize());
 let busMarker = null;
 let livePoly  = null;
 let routePoly = null;
+let homeStopMarker = null;
 let livePath  = [];
 let studentWatch = null;
 let lastEtaRefresh = 0;
 
+if (HOME_STOP) {
+  document.getElementById('my-stop-name').textContent = `🏠 ${HOME_STOP.name}`;
+}
+
 const socket = connectSocket('student', STUDENT_ID);
 socket.on('connect', () => {
   setConnectionUI(true);
-  // Load any stops for this bus and draw the planned route via OSRM
   fetchStopsAndRoute();
+  refreshMyStopEta();
 });
 socket.on('disconnect', () => setConnectionUI(false));
 
@@ -51,10 +57,25 @@ socket.on('location-update', loc => {
   document.getElementById('bus-status').textContent = 'Updated ' + new Date(loc.ts).toLocaleTimeString();
   document.getElementById('speed').textContent = Math.round(loc.speed) + ' km/h';
 
-  // Refresh ETA every 15s (so we don't spam OSRM)
+  refreshMyStopEta();
+
   if (Date.now() - lastEtaRefresh > 15000) {
     lastEtaRefresh = Date.now();
     refreshEtas();
+  }
+});
+
+socket.on('arrival-alert', payload => {
+  const name = payload?.data?.stopName || payload?.stopName || '';
+  if (HOME_STOP && name && name === HOME_STOP.name) {
+    const etaEl = document.getElementById('my-stop-eta');
+    if (etaEl) { etaEl.textContent = 'Arriving!'; etaEl.style.color = '#22c55e'; }
+  }
+  if ('Notification' in window && Notification.permission === 'granted') {
+    new Notification(payload.title || '🚌 Bus Arriving', {
+      body: payload.body || '',
+      icon: '/icon-192.png'
+    });
   }
 });
 
@@ -69,11 +90,15 @@ async function fetchStopsAndRoute() {
     }
 
     stops.forEach(s => {
-      L.circleMarker([s.lat, s.lng], { radius: 6, color: '#f59e0b', fillOpacity: 1 })
-        .addTo(map).bindPopup(s.name);
+      const isHome = HOME_STOP && Number(s.id) === Number(HOME_STOP.id);
+      const marker = L.circleMarker([s.lat, s.lng], {
+        radius: isHome ? 9 : 6,
+        color: isHome ? '#22c55e' : '#f59e0b',
+        fillOpacity: 1
+      }).addTo(map).bindPopup((isHome ? '🏠 ' : '') + s.name);
+      if (isHome) homeStopMarker = marker;
     });
 
-    // Draw planned road route connecting stops in order
     const ordered = stops.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
     const from = `${ordered[0].lat},${ordered[0].lng}`;
     const to   = `${ordered[ordered.length - 1].lat},${ordered[ordered.length - 1].lng}`;
@@ -84,7 +109,6 @@ async function fetchStopsAndRoute() {
     const geo = await rr.json();
     if (geo.geometry) {
       if (routePoly) map.removeLayer(routePoly);
-      // GeoJSON coords are [lng,lat]; Leaflet needs [lat,lng]
       const latlngs = geo.geometry.coordinates.map(c => [c[1], c[0]]);
       routePoly = L.polyline(latlngs, { color: '#3b82f6', weight: 4, dashArray: '8 6' }).addTo(map);
       map.fitBounds(routePoly.getBounds().pad(0.2));
@@ -115,9 +139,37 @@ async function refreshEtas() {
   } catch (e) { console.warn('ETA refresh failed:', e); }
 }
 
+async function refreshMyStopEta() {
+  try {
+    const r = await fetch(`/api/eta/student/${encodeURIComponent(STUDENT_ID)}`);
+    if (!r.ok) return;
+    const data = await r.json();
+    const etaEl = document.getElementById('my-stop-eta');
+    const nameEl = document.getElementById('my-stop-name');
+
+    if (!data.stop) {
+      etaEl.textContent = '—';
+      nameEl.textContent = 'No stop assigned';
+      return;
+    }
+
+    nameEl.textContent = `🏠 ${data.stop.name}`;
+
+    if (!data.live || data.eta_seconds == null) {
+      etaEl.textContent = 'waiting…';
+      etaEl.style.color = '#e2e8f0';
+      return;
+    }
+
+    const mins = Math.max(1, Math.round(data.eta_seconds / 60));
+    etaEl.textContent = `${mins} min`;
+    etaEl.style.color = mins <= 5 ? '#22c55e' : '#e2e8f0';
+  } catch (e) { console.warn('My stop ETA error:', e); }
+}
+
 document.getElementById('share-btn').onclick = () => {
-  if (!navigator.geolocation) return alert('Geolocation not supported.');
-  if (!socket?.connected) return alert('Not connected.');
+  if (!navigator.geolocation) return window.alert('Geolocation not supported.');
+  if (!socket?.connected) return window.alert('Not connected.');
 
   if (studentWatch !== null) {
     navigator.geolocation.clearWatch(studentWatch);
@@ -133,17 +185,16 @@ document.getElementById('share-btn').onclick = () => {
   );
   document.getElementById('share-btn').textContent = '⏹ Stop sharing';
 };
+
 // ============================================================
-// PUSH NOTIFICATIONS — BUS ARRIVAL ALERTS
+// PUSH NOTIFICATIONS
 // ============================================================
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - base64String.length % 4) % 4);
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
   const rawData = window.atob(base64);
   const outputArray = new Uint8Array(rawData.length);
-  for (let i = 0; i < rawData.length; ++i) {
-    outputArray[i] = rawData.charCodeAt(i);
-  }
+  for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
   return outputArray;
 }
 
@@ -164,7 +215,6 @@ async function enablePushNotifications() {
     }
 
     setStatus('⏳ Registering…');
-
     const reg = await navigator.serviceWorker.ready;
     const vapidResp = await fetch('/api/push/vapid-public-key');
     const { publicKey } = await vapidResp.json();
@@ -180,18 +230,14 @@ async function enablePushNotifications() {
     const resp = await fetch('/api/push/subscribe', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        studentId: STUDENT_ID,
-        busId: BUS_ID,
-        subscription: sub.toJSON()
-      })
+      body: JSON.stringify({ studentId: STUDENT_ID, busId: BUS_ID, subscription: sub.toJSON() })
     });
 
     if (!resp.ok) throw new Error('Subscribe failed: ' + resp.status);
 
     setStatus('✅ Arrival alerts enabled!');
-    document.getElementById('notify-btn').textContent = '🔕 Disable arrival alerts';
-    document.getElementById('notify-btn').dataset.enabled = '1';
+    const btn = document.getElementById('notify-btn');
+    if (btn) { btn.textContent = '🔕 Disable arrival alerts'; btn.dataset.enabled = '1'; }
   } catch (e) {
     console.error('Push error:', e);
     setStatus('❌ Failed: ' + e.message);
@@ -213,8 +259,8 @@ async function disablePushNotifications() {
       await sub.unsubscribe();
     }
     setStatus('🔕 Alerts disabled');
-    document.getElementById('notify-btn').textContent = '🔔 Enable arrival alerts';
-    document.getElementById('notify-btn').dataset.enabled = '0';
+    const btn = document.getElementById('notify-btn');
+    if (btn) { btn.textContent = '🔔 Enable arrival alerts'; btn.dataset.enabled = '0'; }
   } catch (e) {
     setStatus('❌ Error: ' + e.message);
   }
@@ -223,20 +269,10 @@ async function disablePushNotifications() {
 const notifyBtn = document.getElementById('notify-btn');
 if (notifyBtn) {
   notifyBtn.onclick = () => {
-    if (notifyBtn.dataset.enabled === '1') {
-      disablePushNotifications();
-    } else {
-      enablePushNotifications();
-    }
+    if (notifyBtn.dataset.enabled === '1') disablePushNotifications();
+    else enablePushNotifications();
   };
 }
 
-// Listen for in-app arrival alerts too
-socket.on('arrival-alert', payload => {
-  const msg = payload.body || payload.title || 'Bus arriving soon';
-  if ('Notification' in window && Notification.permission === 'granted') {
-    new Notification(payload.title || '🚌 Bus Arriving', { body: msg, icon: '/icon-192.png' });
-  }
-  const statusEl = document.getElementById('bus-status');
-  if (statusEl) statusEl.textContent = '🔔 ' + msg;
-});
+setInterval(refreshMyStopEta, 10000);
+refreshMyStopEta();
