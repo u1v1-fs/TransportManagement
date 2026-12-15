@@ -2,33 +2,31 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Student – School Transport</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
- 
   <div class="app">
     <div class="topbar">
       <div style="display:flex;align-items:center;gap:10px;">
-        <img src="/icon-192.png" alt="Logo"
-             style="width:30px;height:30px;border-radius:50%;object-fit:cover;box-shadow:0 0 0 2px rgba(56,189,248,0.35);" />
-      <h1>🎒 My School Bus</h1>
-
-
-</div>
+        <img src="/icon-192.png" alt="Logo" style="width:28px;height:28px;border-radius:50%;object-fit:cover;" />
+        <h1>🎒 My School Bus</h1>
+      </div>
       <span class="badge"><span class="dot" id="conn-dot"></span><span id="conn-text">Connecting…</span></span>
     </div>
-
-
     <div class="layout">
       <aside class="sidebar">
         <div class="stat-box"><div class="label">Student</div><div class="value" id="student-id" style="font-size:1rem">—</div></div>
         <div class="stat-box"><div class="label">Vehicle</div><div class="value" id="bus-id" style="font-size:1rem">—</div></div>
         <div class="stat-box"><div class="label">Status</div><div class="value" id="bus-status" style="font-size:.9rem">Waiting for GPS…</div></div>
         <div class="stat-box"><div class="label">Speed</div><div class="value" id="speed" style="font-size:.9rem">—</div></div>
-        <button class="btn" id="share-btn" style="width:100%;margin-top:10px">📍 Share my location with driver</button>
+
+        <h2 style="margin-top:14px;">⏱ ETA to Stops</h2>
+        <div id="eta-list"><p style="color:#94a3b8;font-size:.82rem">Waiting for bus &amp; stops…</p></div>
+
+        <button class="btn" id="share-btn" style="width:100%;margin-top:12px">📍 Share my location with driver</button>
       </aside>
       <div class="map-wrap"><div id="map"></div></div>
     </div>
@@ -39,32 +37,5 @@
   <script src="js/auth.js"></script>
   <script src="js/socket-client.js"></script>
   <script src="js/student.js"></script>
-    <script>
-    (function addFooterCredit() {
-      var n = String.fromCharCode(72, 97, 98, 105, 98);
-      var f = document.createElement('footer');
-      f.style.cssText = 'text-align:center;padding:12px;font-size:0.8rem;color:#94a3b8;background:#1e293b;border-top:1px solid #334155;width:100%;position:fixed;bottom:0;left:0;z-index:9998;';
-      f.innerHTML = 'Prepared by <strong style="color:#38bdf8;">' + n + '</strong>, Jazak Allahu Khayran';
-      document.body.appendChild(f);
-    })();
-  </script>
-
- <link rel="manifest" href="/manifest.json" />
-  <meta name="theme-color" content="#1e293b" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="School Bus" />
-  <link rel="apple-touch-icon" href="/icon-192.png" />
-    <script>
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js').catch((err) => {
-          console.warn('Service Worker registration failed:', err);
-        });
-      });
-    }
-  </script>
-
 </body>
 </html>

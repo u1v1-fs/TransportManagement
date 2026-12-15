@@ -336,4 +336,100 @@ function renderLive() {
     : '<p style="color:#94a3b8;font-size:.8rem">No live vehicles.</p>';
 }
 
+// ============================================================
+// STOPS MANAGEMENT
+// ============================================================
+function populateBusSelects() {
+  const opts = masterState.buses.map(b => `<option value="${b.id}">${b.id} – ${b.name}</option>`).join('');
+  const s1 = document.getElementById('stops-bus-select');
+  const s2 = document.getElementById('history-bus-select');
+  if (s1) s1.innerHTML = opts;
+  if (s2) s2.innerHTML = opts;
+  if (s1) renderStops(s1.value);
+}
+
+async function renderStops(busId) {
+  if (!busId) return;
+  const r = await fetch(`/api/stops/${encodeURIComponent(busId)}`);
+  const stops = await r.json();
+  const el = document.getElementById('stops-list');
+  el.innerHTML = stops.length
+    ? stops.map(s => `
+        <div class="list-item">
+          <div>
+            <div class="name">${s.name}</div>
+            <div class="meta">${s.lat.toFixed(4)}, ${s.lng.toFixed(4)}</div>
+          </div>
+          <button class="del-btn" onclick="removeStop(${s.id},'${busId}')">✕</button>
+        </div>`).join('')
+    : '<p style="color:#94a3b8;font-size:.8rem">No stops yet.</p>';
+}
+
+window.addStopPrompt = async () => {
+  const busId = document.getElementById('stops-bus-select')?.value;
+  if (!busId) return;
+  const name = prompt('Stop name (e.g. Rizal Park):');
+  if (!name) return;
+  const lat = prompt('Latitude (e.g. 14.5830):');
+  const lng = prompt('Longitude (e.g. 120.9790):');
+  if (!lat || !lng) return;
+  await fetch('/api/stops', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ busId, name, lat: Number(lat), lng: Number(lng) })
+  });
+  renderStops(busId);
+};
+
+window.removeStop = async (id, busId) => {
+  if (!confirm('Delete stop?')) return;
+  await fetch(`/api/stops/${id}`, { method: 'DELETE' });
+  renderStops(busId);
+};
+
+// ============================================================
+// TRIP HISTORY REPLAY
+// ============================================================
+let replayPolyline = null;
+let replayMarker = null;
+let replayTimer = null;
+
+window.clearHistory = () => {
+  if (replayTimer) clearInterval(replayTimer);
+  if (replayPolyline) map.removeLayer(replayPolyline);
+  if (replayMarker) map.removeLayer(replayMarker);
+  replayPolyline = null; replayMarker = null; replayTimer = null;
+};
+
+window.loadHistory = async () => {
+  const busId = document.getElementById('history-bus-select')?.value;
+  if (!busId) return;
+  clearHistory();
+  const r = await fetch(`/api/history/${encodeURIComponent(busId)}?limit=800`);
+  const data = await r.json();
+  if (!data.points || !data.points.length) {
+    alert('No history saved yet for ' + busId);
+    return;
+  }
+
+  const latlngs = data.points.map(p => [p.lat, p.lng]);
+  replayPolyline = L.polyline(latlngs, { color: '#f59e0b', weight: 4 }).addTo(map);
+  map.fitBounds(replayPolyline.getBounds().pad(0.2));
+
+  let i = 0;
+  replayMarker = L.marker(latlngs[0], { icon: makeBusIcon() }).addTo(map);
+  replayTimer = setInterval(() => {
+    i++;
+    if (i >= latlngs.length) { clearInterval(replayTimer); replayTimer = null; return; }
+    replayMarker.setLatLng(latlngs[i]);
+    map.panTo(latlngs[i], { animate: true, duration: 0.4 });
+  }, 400);
+};
+
+// Call after state loads
+const _origLoadState = loadState;
+loadState = async function () {
+  await _origLoadState();
+  populateBusSelects();
+};
 loadState();

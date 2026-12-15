@@ -121,8 +121,24 @@
           <h3>🎒 Students <button class="add-btn" onclick="addStudent()">+ Add</button></h3>
           <div id="students-list"></div>
         </div>
+
+
+        
+                <div class="admin-section">
+          <h3>🚏 Stops <button class="add-btn" onclick="addStopPrompt()">+ Add</button></h3>
+          <select id="stops-bus-select" style="width:100%;margin-bottom:8px;padding:6px;border-radius:6px;background:#0f172a;color:#e2e8f0;border:1px solid #475569" onchange="renderStops(this.value)"></select>
+          <div id="stops-list"></div>
+        </div>
+
         <div class="admin-section">
+          <h3>🕒 Trip History</h3>
+          <select id="history-bus-select" style="width:100%;margin-bottom:8px;padding:6px;border-radius:6px;background:#0f172a;color:#e2e8f0;border:1px solid #475569"></select>
+          <button class="btn" style="width:100%" onclick="loadHistory()">▶ Replay last trip</button>
+          <button class="btn ghost" style="width:100%;margin-top:6px" onclick="clearHistory()">Clear replay</button>
+        </div>
+
           <h3>📡 Live Vehicles</h3>
+          
           <div id="live-list"></div>
         </div>
       </aside>
