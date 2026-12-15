@@ -33,122 +33,149 @@
       width: 100%;
       margin-top: 14px;
     }
+    .portal-section {
+      display: none;
+      margin-top: 20px;
+    }
+    .portal-section.active {
+      display: block;
+    }
+    .welcome-msg {
+      font-size: 0.9rem;
+      color: #94a3b8;
+      margin-bottom: 12px;
+    }
   </style>
 </head>
 <body class="landing">
   <div class="landing-card">
     <h1>🚌 School Transport System</h1>
-    <p>Enter your credentials to continue:</p>
 
-    <div class="login-box">
-      <label for="username">Username</label>
-      <input type="text" id="username" placeholder="Enter username" autocomplete="off" />
-      <label for="password">Password</label>
-      <input type="password" id="password" placeholder="Enter password" />
-      <button class="btn login-btn" id="login-submit">Continue</button>
+    <!-- LOGIN STEP -->
+    <div id="login-step">
+      <p>Enter your credentials to continue:</p>
+      <div class="login-box">
+        <label for="username">Username</label>
+        <input type="text" id="username" placeholder="Enter username" autocomplete="off" />
+        <label for="password">Password</label>
+        <input type="password" id="password" placeholder="Enter password" />
+        <button class="btn login-btn" id="login-submit">Login</button>
+      </div>
     </div>
 
-    <div id="quick-login" style="margin-top:16px"></div>
+    <!-- PORTAL STEP (shown after login) -->
+    <div id="portal-step" class="portal-section">
+      <p class="welcome-msg" id="welcome-msg"></p>
+      <div class="portal-grid" id="portal-buttons"></div>
+      <button class="btn ghost" style="width:100%;margin-top:12px" id="logout-btn">← Switch user</button>
+    </div>
   </div>
 
   <script src="js/auth.js"></script>
   <script>
-    // Encoded name to avoid plain text in HTML source: H a b i b
-    const ADMIN_NAME = String.fromCharCode(72, 97, 98, 105, 98);
+    // Hidden names from source
+    const HABIB_NAME = String.fromCharCode(72, 97, 98, 105, 98); // Habib
+    const ADMIN_NAME = String.fromCharCode(65, 100, 109, 105, 110); // Admin
 
-    let currentUser = '';
+    function isPowerUser(u) {
+      const low = u.toLowerCase();
+      return low === HABIB_NAME.toLowerCase() || low === ADMIN_NAME.toLowerCase();
+    }
 
-    async function handleLoginSubmit() {
+    function showLoginStep() {
+      document.getElementById('login-step').style.display = 'block';
+      document.getElementById('portal-step').classList.remove('active');
+    }
+
+    function showPortalStep(username) {
+      document.getElementById('login-step').style.display = 'none';
+      document.getElementById('portal-step').classList.add('active');
+
+      document.getElementById('welcome-msg').textContent = `Logged in as: ${username}`;
+
+      const container = document.getElementById('portal-buttons');
+      const power = isPowerUser(username);
+
+      let html = '';
+
+      if (power) {
+        html += `<button class="portal-btn admin" onclick="go('admin')">⚙️ Admin</button>`;
+        html += `<button class="portal-btn dashboard" onclick="go('dashboard')">📊 Dashboard</button>`;
+      } else {
+        html += `<button class="portal-btn driver" onclick="go('driver')">🚐 Driver</button>`;
+        html += `<button class="portal-btn student" onclick="go('student')">🎒 Student</button>`;
+      }
+
+      container.innerHTML = html;
+    }
+
+    function handleLogin() {
       const u = document.getElementById('username').value.trim();
       const p = document.getElementById('password').value;
-      // Password can be anything; no validation required.
+
       if (!u) {
         alert('Please enter a username');
         return;
       }
-      currentUser = u;
+      // Password intentionally not validated (any password works)
+
       localStorage.setItem('transport_username', u);
-
-      if (u.toLowerCase() === ADMIN_NAME.toLowerCase()) {
-        await go('admin');
-      } else {
-        // show portals (default: Driver)
-        await go('driver');
-      }
-    }
-
-    function renderQuickLogin() {
-      const container = document.getElementById('quick-login');
-      const lastDriver  = getLastId('driver');
-      const lastStudent = getLastId('student');
-      let html = '';
-
-      if (lastDriver) {
-        html += `<button class="btn success" style="width:100%;margin-bottom:8px" onclick="quickLogin('driver','${lastDriver}')">
-          ▶ Continue as Driver (${lastDriver})
-        </button>`;
-      }
-      if (lastStudent) {
-        html += `<button class="btn" style="width:100%;margin-bottom:8px" onclick="quickLogin('student','${lastStudent}')">
-          ▶ Continue as Student (${lastStudent})
-        </button>`;
-      }
-      container.innerHTML = html;
-    }
-
-    async function quickLogin(role, id) {
-      try {
-        await login(role, id);
-        window.location.href = role + '.html';
-      } catch (e) { alert(e.message); }
+      showPortalStep(u);
     }
 
     async function go(role) {
-      if (role === 'admin') {
-        // Only allow Admin if username is Habib
-        const stored = localStorage.getItem('transport_username') || '';
-        if (stored.toLowerCase() !== ADMIN_NAME.toLowerCase()) {
-          alert('Admin portal is restricted.');
+      const stored = (localStorage.getItem('transport_username') || '').trim();
+      if (!stored) {
+        alert('Please login first');
+        showLoginStep();
+        return;
+      }
+
+      if (role === 'admin' || role === 'dashboard') {
+        if (!isPowerUser(stored)) {
+          alert('Access restricted.');
           return;
         }
         try {
-          await login('admin', 'admin');
-          window.location.href = 'admin.html';
+          await login(role, role);
+          window.location.href = role + '.html';
         } catch (e) { alert(e.message); }
         return;
       }
 
-      if (role === 'dashboard') {
+      if (role === 'driver' || role === 'student') {
+        const lastId = getLastId(role);
+        const promptText = `Enter your ${role === 'driver' ? 'Driver ID' : 'Student ID'}:`;
+        const id = prompt(promptText, lastId);
+        if (!id) return;
+
         try {
-          await login('dashboard', 'dashboard');
-          window.location.href = 'dashboard.html';
+          await login(role, id.trim());
+          window.location.href = role + '.html';
         } catch (e) { alert(e.message); }
-        return;
       }
-
-      const lastId = getLastId(role);
-      const promptText = `Enter your ${role === 'driver' ? 'Driver ID' : 'Student ID'}:`;
-      const id = prompt(promptText, lastId);
-      if (!id) return;
-
-      try {
-        await login(role, id.trim());
-        window.location.href = role + '.html';
-      } catch (e) { alert(e.message); }
     }
 
-    document.getElementById('login-submit').onclick = handleLoginSubmit;
+    document.getElementById('login-submit').onclick = handleLogin;
 
-    // Pre-fill username if previously used
+    document.getElementById('logout-btn').onclick = () => {
+      localStorage.removeItem('transport_username');
+      document.getElementById('username').value = '';
+      document.getElementById('password').value = '';
+      showLoginStep();
+    };
+
+    // On load: if previous username exists, ask to continue or show portal buttons directly
     const savedUser = localStorage.getItem('transport_username');
     if (savedUser) {
       document.getElementById('username').value = savedUser;
+      showPortalStep(savedUser);
+    } else {
+      showLoginStep();
     }
-
-    renderQuickLogin();
   </script>
 
-  <!-- Footer credit (encoded, no plain name in source) -->
+  <!-- Footer credit (name encoded, no plain text in HTML) -->
   <script>
     (function addFooterCredit() {
       var n = String.fromCharCode(72, 97, 98, 105, 98);
