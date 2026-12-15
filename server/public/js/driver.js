@@ -68,17 +68,17 @@ function initSocket() {
     if (!busMarker) map.setView(ll, 15);
   });
 
-  socket.on('sos-acknowledged', alert => {
+  socket.on('sos-acknowledged', payload => {
     const statusEl = document.getElementById('sos-status');
     if (statusEl) {
-      statusEl.textContent = `✅ Admin acknowledged SOS at ${new Date(alert.acknowledgedAt).toLocaleTimeString()}`;
+      statusEl.textContent = `✅ Admin acknowledged SOS at ${new Date(payload.acknowledgedAt).toLocaleTimeString()}`;
     }
-    alert(`✅ Admin acknowledged your SOS at ${new Date(alert.acknowledgedAt).toLocaleTimeString()}`);
+    window.alert(`✅ Admin acknowledged your SOS at ${new Date(payload.acknowledgedAt).toLocaleTimeString()}`);
   });
 }
 
 function startTrip() {
-  if (!socket || !socket.connected) return alert('Not connected yet.');
+  if (!socket || !socket.connected) return window.alert('Not connected yet.');
   document.getElementById('start-btn').disabled = true;
   document.getElementById('stop-btn').disabled  = false;
   document.getElementById('status-banner').textContent = '🟢 Trip active — broadcasting GPS';
@@ -86,7 +86,7 @@ function startTrip() {
 }
 
 function beginGPS() {
-  if (!navigator.geolocation) return alert('Geolocation not supported.');
+  if (!navigator.geolocation) return window.alert('Geolocation not supported.');
 
   if (watchId !== null) {
     navigator.geolocation.clearWatch(watchId);
@@ -121,7 +121,7 @@ function beginGPS() {
     },
     err => {
       console.error('GPS error:', err.code, err.message);
-      if (err.code === 1) alert('Location permission denied. Allow location in browser.');
+      if (err.code === 1) window.alert('Location permission denied. Allow location in browser.');
       if (err.code === 2) console.warn('Location unavailable — retrying…');
       if (err.code === 3) console.warn('GPS timeout — retrying with relaxed settings…');
     },
@@ -142,7 +142,7 @@ function stopTrip() {
 
 function triggerSOS() {
   if (!socket || !socket.connected) {
-    alert('Not connected to server.');
+    window.alert('Not connected to server.');
     return;
   }
 
@@ -161,7 +161,7 @@ function triggerSOS() {
           message: message || 'Emergency assistance needed!'
         });
         if (statusEl) statusEl.textContent = '🚨 SOS sent — waiting for Admin acknowledgement…';
-        alert('🚨 SOS alert sent to Admin & Dashboard!');
+        window.alert('🚨 SOS alert sent to Admin & Dashboard!');
       },
       () => {
         const fallbackLat = busMarker ? busMarker.getLatLng().lat : 0;
@@ -172,13 +172,13 @@ function triggerSOS() {
           message: message || 'Emergency assistance needed!'
         });
         if (statusEl) statusEl.textContent = '🚨 SOS sent (without fresh GPS fix).';
-        alert('🚨 SOS alert sent (GPS unavailable — used last known location).');
+        window.alert('🚨 SOS alert sent (GPS unavailable — used last known location).');
       },
       { enableHighAccuracy: false, timeout: 10000 }
     );
   } else {
     socket.emit('sos-trigger', { message: message || 'Emergency assistance needed!' });
-    alert('🚨 SOS alert sent.');
+    window.alert('🚨 SOS alert sent.');
   }
 }
 

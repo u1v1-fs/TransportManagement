@@ -121,7 +121,7 @@ window.submitDriver = async () => {
   const id = document.getElementById('f-id').value.trim();
   const name = document.getElementById('f-name').value.trim();
   const busId = document.getElementById('f-bus').value || null;
-  if (!id) return alert('Driver ID required');
+  if (!id) return window.alert('Driver ID required');
   await fetch('/api/drivers', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id, name, busId })
@@ -163,7 +163,7 @@ window.submitBus = async () => {
   const id = document.getElementById('f-id').value.trim();
   const name = document.getElementById('f-name').value.trim();
   const driverId = document.getElementById('f-driver').value || null;
-  if (!id) return alert('Bus ID required');
+  if (!id) return window.alert('Bus ID required');
   await fetch('/api/buses', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id, name, driverId })
@@ -214,7 +214,7 @@ window.submitStudent = async () => {
   const name = document.getElementById('f-name').value.trim();
   const busId = document.getElementById('f-bus').value || null;
   const allowDriverTrack = document.getElementById('f-allow').checked;
-  if (!id) return alert('Student ID required');
+  if (!id) return window.alert('Student ID required');
   await fetch('/api/students', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id, name, busId, allowDriverTrack })
@@ -336,7 +336,7 @@ window.submitStop = async (busId) => {
   const lat = parseFloat(document.getElementById('s-lat').value);
   const lng = parseFloat(document.getElementById('s-lng').value);
   const order = parseInt(document.getElementById('s-order').value || '1', 10);
-  if (!name || isNaN(lat) || isNaN(lng)) return alert('Name, lat, lng required');
+  if (!name || isNaN(lat) || isNaN(lng)) return window.alert('Name, lat, lng required');
   await fetch('/api/stops', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ busId, name, lat, lng, sortOrder: order })
@@ -365,7 +365,7 @@ window.loadHistory = async () => {
   clearHistory();
   const r = await fetch(`/api/history/${encodeURIComponent(busId)}?limit=800`);
   const data = await r.json();
-  if (!data.points || !data.points.length) return alert('No history saved yet for ' + busId);
+  if (!data.points || !data.points.length) return window.alert('No history saved yet for ' + busId);
 
   const latlngs = data.points.map(p => [p.lat, p.lng]);
   replayPolyline = L.polyline(latlngs, { color: '#f59e0b', weight: 4 }).addTo(map);
@@ -385,10 +385,16 @@ window.loadHistory = async () => {
 async function loadSosAlerts() {
   try {
     const r = await fetch('/api/sos/active');
+    if (!r.ok) throw new Error('SOS endpoint not ready: ' + r.status);
     sosAlerts = await r.json();
     renderSosBanner();
     renderSosList();
-  } catch (e) { console.error(e); }
+  } catch (e) {
+    console.warn('SOS load skipped:', e.message);
+    sosAlerts = [];
+    renderSosBanner();
+    renderSosList();
+  }
 }
 
 function renderSosBanner() {
@@ -436,19 +442,21 @@ window.ackSos = async (id) => {
   loadSosAlerts();
 };
 
-socket.on('sos-alert', alert => {
-  sosAlerts.unshift(alert);
+socket.on('sos-alert', payload => {
+  sosAlerts.unshift(payload);
   renderSosBanner();
   renderSosList();
-  alert(`🆘 SOS from ${alert.busId} (${alert.driverName || alert.driverId})`);
+  window.alert(`🆘 SOS from ${payload.busId} (${payload.driverName || payload.driverId})`);
 });
+
 socket.on('sos-snapshot', list => {
   sosAlerts = list;
   renderSosBanner();
   renderSosList();
 });
-socket.on('sos-acknowledged', alert => {
-  sosAlerts = sosAlerts.filter(a => a.id !== alert.id);
+
+socket.on('sos-acknowledged', payload => {
+  sosAlerts = sosAlerts.filter(a => a.id !== payload.id);
   renderSosBanner();
   renderSosList();
 });
@@ -496,9 +504,9 @@ window.manualExport = async () => {
   try {
     const r = await fetch('/api/db/export', { method: 'POST' });
     const data = await r.json();
-    alert(`Exported ${data.filename}\nLocations: ${data.counts.locations}, Trips: ${data.counts.trips}, SOS: ${data.counts.sos}`);
+    window.alert(`Exported ${data.filename}\nLocations: ${data.counts.locations}, Trips: ${data.counts.trips}, SOS: ${data.counts.sos}`);
     refreshDbInfo();
-  } catch (e) { alert('Export failed: ' + e.message); }
+  } catch (e) { window.alert('Export failed: ' + e.message); }
 };
 
 // ---------- LIVE FLEET ----------
@@ -550,7 +558,6 @@ function renderLive() {
     : '<p style="color:#94a3b8;font-size:.8rem">No live vehicles.</p>';
 }
 
-// ---------- INIT ----------
 loadState();
 loadSosAlerts();
 refreshDbInfo();

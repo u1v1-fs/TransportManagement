@@ -86,11 +86,11 @@ function renderDashSos() {
   banner.style.display = 'flex';
 }
 
-socket.on('sos-alert', alert => {
-  dashboardSos.unshift(alert);
+socket.on('sos-alert', payload => {
+  dashboardSos.unshift(payload);
   renderDashSos();
   if ('Notification' in window && Notification.permission === 'granted') {
-    new Notification('🆘 SOS Alert', { body: `${alert.busId}: ${alert.message}` });
+    new Notification('🆘 SOS Alert', { body: `${payload.busId}: ${payload.message}` });
   }
 });
 
@@ -99,15 +99,14 @@ socket.on('sos-snapshot', list => {
   renderDashSos();
 });
 
-socket.on('sos-acknowledged', a => {
-  dashboardSos = dashboardSos.filter(x => x.id !== a.id);
+socket.on('sos-acknowledged', payload => {
+  dashboardSos = dashboardSos.filter(x => x.id !== payload.id);
   renderDashSos();
 });
 
 fetch('/api/sos/active')
-  .then(r => r.json())
+  .then(r => r.ok ? r.json() : [])
   .then(list => { dashboardSos = list; renderDashSos(); })
-  .catch(() => {});
+  .catch(() => { dashboardSos = []; renderDashSos(); });
 
-// Init stats
 updateStats();
