@@ -47,7 +47,7 @@ if (!fs.existsSync(EXPORT_DIR)) fs.mkdirSync(EXPORT_DIR, { recursive: true });
 
 const DB_CAPACITY_MB = Number(process.env.DB_CAPACITY_MB || 25);
 const AUTO_EXPORT_PERCENT = 25;
-const ARRIVAL_DISTANCE_M = 500; // meters: trigger "arriving" push when closer than this
+const ARRIVAL_DISTANCE_M = 500;
 
 const db = new sqlite3.Database(DB_PATH, err => {
   if (err) console.error('DB open error:', err);
@@ -57,7 +57,10 @@ const db = new sqlite3.Database(DB_PATH, err => {
 db.serialize(() => {
   db.run(`CREATE TABLE IF NOT EXISTS drivers (id TEXT PRIMARY KEY, name TEXT, busId TEXT)`);
   db.run(`CREATE TABLE IF NOT EXISTS buses (id TEXT PRIMARY KEY, name TEXT, driverId TEXT)`);
-  db.run(`CREATE TABLE IF NOT EXISTS students (id TEXT PRIMARY KEY, name TEXT, busId TEXT, allowDriverTrack INTEGER DEFAULT 0)`);
+  db.run(`CREATE TABLE IF NOT EXISTS students (
+    id TEXT PRIMARY KEY, name TEXT, busId TEXT,
+    allowDriverTrack INTEGER DEFAULT 0, stopId INTEGER
+  )`);
   db.run(`CREATE TABLE IF NOT EXISTS trips (id INTEGER PRIMARY KEY AUTOINCREMENT, busId TEXT, driverId TEXT, startedAt INTEGER, endedAt INTEGER)`);
   db.run(`CREATE TABLE IF NOT EXISTS locations (id INTEGER PRIMARY KEY AUTOINCREMENT, busId TEXT, lat REAL, lng REAL, speed REAL, heading REAL, ts INTEGER)`);
   db.run(`CREATE TABLE IF NOT EXISTS stops (id INTEGER PRIMARY KEY AUTOINCREMENT, busId TEXT, name TEXT, lat REAL, lng REAL, sortOrder INTEGER DEFAULT 0)`);
@@ -76,6 +79,12 @@ db.serialize(() => {
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     studentId TEXT, busId TEXT, stopId INTEGER, stopName TEXT, ts INTEGER
   )`);
+  // Safe migration for existing DBs
+  db.run(`ALTER TABLE students ADD COLUMN stopId INTEGER`, err => {
+    if (err && !String(err.message).includes('duplicate column')) {
+      console.error('ALTER students error:', err.message);
+    }
+  });
 });
 
 const runQuery = (sql, p = []) => new Promise((res, rej) =>
@@ -86,7 +95,7 @@ const getQuery = (sql, p = []) => new Promise((res, rej) =>
   db.get(sql, p, (e, r) => e ? rej(e) : res(r)));
 
 // ============================================================
-// VAPID KEYS (auto-generate & persist)
+// VAPID KEYS
 // ============================================================
 const VAPID_PATH = path.join(DB_DIR, 'vapid.json');
 let vapidPublicKey = '';
@@ -151,7 +160,7 @@ async function seedDefaults() {
 const activeBuses = new Map();
 const activeStudents = new Map();
 const lastSave = new Map();
-const lastNotified = new Map(); // busId:stopId -> timestamp
+const lastNotified = new Map();
 
 // ============================================================
 // DB SIZE + AUTO EXPORT
@@ -205,7 +214,7 @@ async function checkAutoExport() {
 }
 
 // ============================================================
-// PUSH NOTIFICATION HELPERS
+// PUSH HELPERS
 // ============================================================
 function haversineMeters(lat1, lng1, lat2, lng2) {
   const R = 6371000;
@@ -246,8 +255,7 @@ async function checkArrivalNotifications(busId, lat, lng) {
 
     const key = `${busId}:${stop.id}`;
     const last = lastNotified.get(key) || 0;
-    if (Date.now() - last < 10 * 60 * 1000) continue; // don't spam within 10 minutes
-
+    if (Date.now() - last < 10 * 60 * 1000) continue;
     lastNotified.set(key, Date.now());
 
     const payload = {
@@ -257,24 +265,20 @@ async function checkArrivalNotifications(busId, lat, lng) {
       data: { busId, stopId: stop.id, stopName: stop.name, lat: stop.lat, lng: stop.lng }
     };
 
-    for (const sub of subs) {
-      await sendPushToSub(sub, payload);
-    }
-
+    for (const sub of subs) await sendPushToSub(sub, payload);
     for (const s of subs) {
       await runQuery(
         'INSERT INTO arrival_notifications (studentId,busId,stopId,stopName,ts) VALUES (?,?,?,?,?)',
         [s.studentId, busId, stop.id, stop.name, Date.now()]
       );
     }
-
     io.to(`bus-${busId}`).emit('arrival-alert', payload);
     console.log(`🔔 Arrival push sent: ${busId} near ${stop.name}`);
   }
 }
 
 // ============================================================
-// DB INFO + EXPORT
+// DB INFO + EXPORT API
 // ============================================================
 app.get('/api/db/info', async (_req, res) => {
   try {
@@ -324,7 +328,7 @@ app.post('/api/db/export', async (_req, res) => {
 app.use('/exports', express.static(EXPORT_DIR));
 
 // ============================================================
-// PUSH SUBSCRIPTION API
+// PUSH API
 // ============================================================
 app.get('/api/push/vapid-public-key', (_req, res) => {
   res.json({ publicKey: vapidPublicKey });
@@ -436,11 +440,17 @@ app.delete('/api/drivers/:id', async (req, res) => {
 });
 
 app.post('/api/students', async (req, res) => {
-  const { id, name, busId, allowDriverTrack } = req.body;
+  const { id, name, busId, allowDriverTrack, stopId } = req.body;
   if (!id) return res.status(400).json({ error: 'id required' });
-  await runQuery(`INSERT INTO students (id,name,busId,allowDriverTrack) VALUES (?,?,?,?)
-                  ON CONFLICT(id) DO UPDATE SET name=excluded.name, busId=excluded.busId, allowDriverTrack=excluded.allowDriverTrack`,
-                 [id, name || '', busId || null, allowDriverTrack ? 1 : 0]);
+  await runQuery(
+    `INSERT INTO students (id,name,busId,allowDriverTrack,stopId) VALUES (?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET
+       name=excluded.name,
+       busId=excluded.busId,
+       allowDriverTrack=excluded.allowDriverTrack,
+       stopId=excluded.stopId`,
+    [id, name || '', busId || null, allowDriverTrack ? 1 : 0, stopId || null]
+  );
   const row = await getQuery('SELECT * FROM students WHERE id=?', [id]);
   res.json({ ...row, allowDriverTrack: !!row.allowDriverTrack });
 });
@@ -479,7 +489,16 @@ app.post('/api/login', async (req, res) => {
   if (role === 'student') {
     const s = await getQuery('SELECT * FROM students WHERE id=?', [id]);
     if (!s) return res.status(404).json({ error: 'Student ID not found' });
-    return res.json({ ok: true, profile: { role: 'student', ...s, allowDriverTrack: !!s.allowDriverTrack } });
+    let homeStop = null;
+    if (s.stopId) homeStop = await getQuery('SELECT * FROM stops WHERE id=?', [s.stopId]);
+    return res.json({
+      ok: true,
+      profile: {
+        role: 'student', ...s,
+        allowDriverTrack: !!s.allowDriverTrack,
+        homeStop
+      }
+    });
   }
   res.status(400).json({ error: 'unknown role' });
 });
@@ -522,6 +541,63 @@ app.get('/api/route', async (req, res) => {
     if (!json.routes?.length) return res.status(404).json({ error: 'no route' });
     res.json({ distance: json.routes[0].distance, duration: json.routes[0].duration, geometry: json.routes[0].geometry });
   } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+// ETA to student's own home stop (must be before /api/eta/:busId to avoid 'student' being treated as busId)
+app.get('/api/eta/student/:studentId', async (req, res) => {
+  const s = await getQuery('SELECT * FROM students WHERE id=?', [req.params.studentId]);
+  if (!s) return res.status(404).json({ error: 'student not found' });
+  if (!s.stopId) return res.json({ stop: null, eta: null });
+  const stop = await getQuery('SELECT * FROM stops WHERE id=?', [s.stopId]);
+  if (!stop) return res.json({ stop: null, eta: null });
+
+  const current = activeBuses.get(s.busId);
+  if (!current) return res.json({ stop, eta: null, distance_m: null, live: false });
+
+  try {
+    const r = await fetch(
+      `https://router.project-osrm.org/route/v1/driving/${current.lng},${current.lat};${stop.lng},${stop.lat}?overview=false`
+    );
+    const j = await r.json();
+    const rt = j.routes?.[0];
+    res.json({
+      stop, live: true, busId: s.busId,
+      distance_m: rt?.distance ?? null,
+      eta_seconds: rt?.duration ?? null,
+      from: { lat: current.lat, lng: current.lng }
+    });
+  } catch (e) { res.status(502).json({ error: 'OSRM failed: ' + e.message }); }
+});
+
+// ✅ MUST come BEFORE /api/eta/:busId
+app.get('/api/eta/student/:studentId', async (req, res) => {
+  const s = await getQuery('SELECT * FROM students WHERE id=?', [req.params.studentId]);
+  if (!s) return res.status(404).json({ error: 'student not found' });
+  if (!s.stopId) return res.json({ stop: null, eta: null });
+  const stop = await getQuery('SELECT * FROM stops WHERE id=?', [s.stopId]);
+  if (!stop) return res.json({ stop: null, eta: null });
+
+  const current = activeBuses.get(s.busId);
+  if (!current) return res.json({ stop, eta: null, distance_m: null, live: false });
+
+  try {
+    const r = await fetch(
+      `https://router.project-osrm.org/route/v1/driving/${current.lng},${current.lat};${stop.lng},${stop.lat}?overview=false`
+    );
+    const j = await r.json();
+    const rt = j.routes?.[0];
+    res.json({
+      stop, live: true, busId: s.busId,
+      distance_m: rt?.distance ?? null,
+      eta_seconds: rt?.duration ?? null,
+      from: { lat: current.lat, lng: current.lng }
+    });
+  } catch (e) { res.status(502).json({ error: 'OSRM failed: ' + e.message }); }
+});
+
+// Generic ETA for all stops (must come AFTER /api/eta/student/:studentId)
+app.get('/api/eta/:busId', async (req, res) => {
+  // ...
 });
 
 app.get('/api/eta/:busId', async (req, res) => {
@@ -572,7 +648,6 @@ io.on('connection', socket => {
       io.to('admins').emit('fleet-location', loc);
       io.to('dashboard').emit('fleet-location', loc);
 
-      // Save + auto-export check
       if (!lastSave.has(busId) || Date.now() - lastSave.get(busId) > 10000) {
         lastSave.set(busId, Date.now());
         try {
@@ -582,7 +657,6 @@ io.on('connection', socket => {
         } catch (e) { console.error(e); }
       }
 
-      // Arrival push notification check
       checkArrivalNotifications(busId, loc.lat, loc.lng).catch(e => console.error('Arrival check:', e));
     });
 
@@ -661,4 +735,5 @@ server.listen(PORT, '0.0.0.0', async () => {
   await seedDefaults().catch(e => console.error(e));
   console.log(`Server running on port ${PORT}`);
   console.log(`DB auto-export: ${AUTO_EXPORT_PERCENT}% of ${DB_CAPACITY_MB} MB`);
+  console.log(`Arrival push distance: ${ARRIVAL_DISTANCE_M}m`);
 });
