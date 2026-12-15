@@ -72,6 +72,37 @@ async function seedDefaults() {
     await runQuery('INSERT INTO students (id,name,busId,allowDriverTrack) VALUES (?,?,?,?)', ['STU-002', 'Omar Ali', 'BUS-01', 1]);
     console.log('✅ Seeded default demo data');
   }
+
+  // Seed default stops for BUS-01 if none exist
+  const bus1Stops = await getQuery("SELECT COUNT(*) AS c FROM stops WHERE busId='BUS-01'");
+  if (bus1Stops.c === 0) {
+    const demoStops = [
+      { name: 'School Gate',   lat: 17.2778, lng: 78.4962, sortOrder: 1 },
+      { name: 'Rizal Park',    lat: 17.2810, lng: 78.5010, sortOrder: 2 },
+      { name: 'Quiapo Church', lat: 17.2855, lng: 78.5075, sortOrder: 3 },
+      { name: 'City Center',   lat: 17.2900, lng: 78.5120, sortOrder: 4 }
+    ];
+    for (const s of demoStops) {
+      await runQuery('INSERT INTO stops (busId,name,lat,lng,sortOrder) VALUES (?,?,?,?,?)',
+        ['BUS-01', s.name, s.lat, s.lng, s.sortOrder]);
+    }
+    console.log('✅ Seeded default stops for BUS-01');
+  }
+
+  // Seed stops for BUS-02 if none exist
+  const bus2Stops = await getQuery("SELECT COUNT(*) AS c FROM stops WHERE busId='BUS-02'");
+  if (bus2Stops.c === 0) {
+    const demoStops2 = [
+      { name: 'School Gate', lat: 17.2778, lng: 78.4962, sortOrder: 1 },
+      { name: 'East Market', lat: 17.2900, lng: 78.5200, sortOrder: 2 },
+      { name: 'Tech Park',   lat: 17.3000, lng: 78.5400, sortOrder: 3 }
+    ];
+    for (const s of demoStops2) {
+      await runQuery('INSERT INTO stops (busId,name,lat,lng,sortOrder) VALUES (?,?,?,?,?)',
+        ['BUS-02', s.name, s.lat, s.lng, s.sortOrder]);
+    }
+    console.log('✅ Seeded default stops for BUS-02');
+  }
 }
 
 const activeBuses = new Map();
@@ -79,7 +110,7 @@ const activeStudents = new Map();
 const lastSave = new Map();
 
 // ============================================================
-// REST API — MASTER DATA
+// REST API
 // ============================================================
 app.get('/api/state', async (_req, res) => {
   try {
@@ -160,7 +191,7 @@ app.post('/api/login', async (req, res) => {
 });
 
 // ============================================================
-// STOPS (per bus)
+// STOPS
 // ============================================================
 app.get('/api/stops/:busId', async (req, res) => {
   try {
@@ -178,7 +209,7 @@ app.post('/api/stops', async (req, res) => {
     'INSERT INTO stops (busId,name,lat,lng,sortOrder) VALUES (?,?,?,?,?)',
     [busId, name, Number(lat), Number(lng), sortOrder || 0]
   );
-  res.json({ id: r.id, busId, name, lat, lng, sortOrder });
+  res.json({ id: r.id, busId, name, lat: Number(lat), lng: Number(lng), sortOrder: sortOrder || 0 });
 });
 
 app.delete('/api/stops/:id', async (req, res) => {
@@ -187,39 +218,26 @@ app.delete('/api/stops/:id', async (req, res) => {
 });
 
 // ============================================================
-// OSRM ROUTE + ETA (FREE — no API key needed)
-// OSRM demo server: https://router.project-osrm.org
+// OSRM ROUTE + ETA
 // ============================================================
 app.get('/api/route', async (req, res) => {
-  const { from, to } = req.query; // "lat,lng;lat,lng" or single "lat,lng"
+  const { from, to } = req.query;
   if (!from) return res.status(400).json({ error: 'from required' });
-
   const coordStr = to ? `${from};${to}` : from;
   const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`;
-
   try {
     const r = await fetch(url);
     const json = await r.json();
-    if (!json.routes || !json.routes.length) {
-      return res.status(404).json({ error: 'no route' });
-    }
+    if (!json.routes || !json.routes.length) return res.status(404).json({ error: 'no route' });
     const route = json.routes[0];
-    res.json({
-      distance: route.distance,       // meters
-      duration: route.duration,       // seconds
-      geometry: route.geometry        // GeoJSON LineString coordinates [lng,lat]
-    });
-  } catch (e) {
-    res.status(502).json({ error: 'OSRM failed: ' + e.message });
-  }
+    res.json({ distance: route.distance, duration: route.duration, geometry: route.geometry });
+  } catch (e) { res.status(502).json({ error: 'OSRM failed: ' + e.message }); }
 });
 
-// Compute ETA to each stop from current bus position
 app.get('/api/eta/:busId', async (req, res) => {
   const busId = req.params.busId;
   const current = activeBuses.get(busId);
   if (!current) return res.status(404).json({ error: 'bus not live' });
-
   const stops = await allQuery('SELECT * FROM stops WHERE busId=? ORDER BY sortOrder ASC', [busId]);
   if (!stops.length) return res.json({ etas: [] });
 
@@ -231,46 +249,26 @@ app.get('/api/eta/:busId', async (req, res) => {
       const json = await r.json();
       const route = json.routes?.[0];
       results.push({
-        stopId: s.id,
-        name: s.name,
-        lat: s.lat,
-        lng: s.lng,
+        stopId: s.id, name: s.name, lat: s.lat, lng: s.lng,
         distance_m: route?.distance ?? null,
         eta_seconds: route?.duration ?? null
       });
     }
     res.json({ busId, from: { lat: current.lat, lng: current.lng }, etas: results });
-  } catch (e) {
-    res.status(502).json({ error: 'ETA failed: ' + e.message });
-  }
+  } catch (e) { res.status(502).json({ error: 'ETA failed: ' + e.message }); }
 });
 
 // ============================================================
-// TRIP HISTORY + REPLAY
+// TRIP HISTORY
 // ============================================================
 app.get('/api/history/:busId', async (req, res) => {
   const busId = req.params.busId;
   const limit = Number(req.query.limit || 1000);
-  try {
-    const rows = await allQuery(
-      `SELECT lat, lng, speed, heading, ts FROM locations
-       WHERE busId=? ORDER BY ts ASC LIMIT ?`,
-      [busId, limit]
-    );
-    res.json({ busId, count: rows.length, points: rows });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-app.get('/api/history/:busId/latest', async (req, res) => {
-  const busId = req.params.busId;
-  try {
-    const rows = await allQuery(
-      `SELECT lat, lng, speed, heading, ts FROM locations
-       WHERE busId=? ORDER BY ts DESC LIMIT 500`,
-      [busId]
-    );
-    res.json({ busId, points: rows.reverse() });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  const rows = await allQuery(
+    `SELECT lat, lng, speed, heading, ts FROM locations WHERE busId=? ORDER BY ts ASC LIMIT ?`,
+    [busId, limit]
+  );
+  res.json({ busId, count: rows.length, points: rows });
 });
 
 // ============================================================
@@ -285,12 +283,9 @@ io.on('connection', socket => {
 
     socket.on('driver-location', async pkt => {
       const loc = {
-        busId,
-        driverId: userId,
-        lat: Number(pkt.lat),
-        lng: Number(pkt.lng),
-        speed: Number(pkt.speed) || 0,
-        heading: Number(pkt.heading) || 0,
+        busId, driverId: userId,
+        lat: Number(pkt.lat), lng: Number(pkt.lng),
+        speed: Number(pkt.speed) || 0, heading: Number(pkt.heading) || 0,
         ts: Date.now()
       };
       activeBuses.set(busId, loc);
@@ -300,16 +295,13 @@ io.on('connection', socket => {
 
       if (!lastSave.has(busId) || Date.now() - lastSave.get(busId) > 10000) {
         lastSave.set(busId, Date.now());
-        runQuery(
-          'INSERT INTO locations (busId,lat,lng,speed,heading,ts) VALUES (?,?,?,?,?,?)',
-          [busId, loc.lat, loc.lng, loc.speed, loc.heading, loc.ts]
-        ).catch(() => {});
+        runQuery('INSERT INTO locations (busId,lat,lng,speed,heading,ts) VALUES (?,?,?,?,?,?)',
+          [busId, loc.lat, loc.lng, loc.speed, loc.heading, loc.ts]).catch(() => {});
       }
     });
 
     socket.on('request-my-students', async () => {
-      const assigned = await allQuery(
-        'SELECT * FROM students WHERE busId=? AND allowDriverTrack=1', [busId]);
+      const assigned = await allQuery('SELECT * FROM students WHERE busId=? AND allowDriverTrack=1', [busId]);
       socket.emit('my-students', assigned);
       for (const st of activeStudents.values()) {
         if (st.busId === busId) socket.emit('student-location-update', st);
@@ -334,10 +326,7 @@ io.on('connection', socket => {
     socket.on('student-location', async pkt => {
       const s = await getQuery('SELECT * FROM students WHERE id=?', [userId]);
       if (!s) return;
-      const loc = {
-        studentId: userId, name: s.name, busId: s.busId,
-        lat: Number(pkt.lat), lng: Number(pkt.lng), ts: Date.now()
-      };
+      const loc = { studentId: userId, name: s.name, busId: s.busId, lat: Number(pkt.lat), lng: Number(pkt.lng), ts: Date.now() };
       activeStudents.set(userId, loc);
       if (s.busId) io.to(`bus-${s.busId}`).emit('student-location-update', loc);
       io.to('admins').emit('student-location-update', loc);
@@ -354,9 +343,6 @@ io.on('connection', socket => {
   }
 });
 
-// ============================================================
-// START
-// ============================================================
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, '0.0.0.0', async () => {
   await seedDefaults().catch(err => console.error('Seed error:', err));

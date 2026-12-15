@@ -6,7 +6,6 @@ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '© OpenStreetMap contributors'
 }).addTo(map);
 
-// Add this after the map is initialized
 setTimeout(() => map.invalidateSize(), 300);
 window.addEventListener('resize', () => map.invalidateSize());
 
@@ -15,18 +14,23 @@ const studentMarkers = new Map();
 const liveData = new Map();
 const livePaths = new Map();
 const pathCoords = new Map();
+const stopMarkers = new Map();
 
 let masterState = { drivers: [], buses: [], students: [] };
+let replayPolyline = null;
+let replayMarker = null;
+let replayTimer = null;
+let pickMode = false;
+let pickedCoords = null;
 
 const socket = connectSocket('admin');
-
 socket.on('connect', () => {
   setConnectionUI(true);
   socket.emit('request-fleet');
   socket.emit('request-students');
 });
 socket.on('disconnect', () => setConnectionUI(false));
-socket.on('connect_error', (err) => console.error('Socket error:', err.message));
+socket.on('connect_error', err => console.error('Socket error:', err.message));
 
 async function loadState() {
   const res = await fetch('/api/state');
@@ -34,8 +38,10 @@ async function loadState() {
   renderDrivers(masterState.drivers);
   renderBuses(masterState.buses);
   renderStudents(masterState.students);
+  populateBusSelects();
 }
 
+// ---------- RENDERERS ----------
 function renderDrivers(drivers) {
   document.getElementById('drivers-list').innerHTML = drivers.map(d => `
     <div class="list-item">
@@ -47,10 +53,8 @@ function renderDrivers(drivers) {
         <button class="edit-btn" onclick="editDriver('${d.id}')">✎</button>
         <button class="del-btn" onclick="removeDriver('${d.id}')">✕</button>
       </div>
-    </div>
-  `).join('');
+    </div>`).join('');
 }
-
 function renderBuses(buses) {
   document.getElementById('buses-list').innerHTML = buses.map(b => `
     <div class="list-item">
@@ -62,10 +66,8 @@ function renderBuses(buses) {
         <button class="edit-btn" onclick="editBus('${b.id}')">✎</button>
         <button class="del-btn" onclick="removeBus('${b.id}')">✕</button>
       </div>
-    </div>
-  `).join('');
+    </div>`).join('');
 }
-
 function renderStudents(students) {
   document.getElementById('students-list').innerHTML = students.map(s => `
     <div class="list-item">
@@ -77,10 +79,10 @@ function renderStudents(students) {
         <button class="edit-btn" onclick="editStudent('${s.id}')">✎</button>
         <button class="del-btn" onclick="removeStudent('${s.id}')">✕</button>
       </div>
-    </div>
-  `).join('');
+    </div>`).join('');
 }
 
+// ---------- MODAL HELPERS ----------
 function openModal(html) {
   document.getElementById('modal-box').innerHTML = html;
   document.getElementById('modal-backdrop').classList.add('open');
@@ -91,48 +93,38 @@ function closeModal() {
 window.closeModal = closeModal;
 
 function busOptions(selected) {
-  return masterState.buses
-    .map(b => `<option value="${b.id}" ${b.id === selected ? 'selected' : ''}>${b.id} – ${b.name}</option>`)
-    .join('');
+  return masterState.buses.map(b =>
+    `<option value="${b.id}" ${b.id === selected ? 'selected' : ''}>${b.id} – ${b.name}</option>`).join('');
 }
 function driverOptions(selected) {
-  return `<option value="">— none —</option>` + masterState.drivers
-    .map(d => `<option value="${d.id}" ${d.id === selected ? 'selected' : ''}>${d.id} – ${d.name}</option>`)
-    .join('');
+  return `<option value="">— none —</option>` +
+    masterState.drivers.map(d =>
+      `<option value="${d.id}" ${d.id === selected ? 'selected' : ''}>${d.id} – ${d.name}</option>`).join('');
 }
 
-window.addDriver = () => {
-  openModal(`
-    <h2>Add Driver</h2>
-    <label>Driver ID</label>
-    <input type="text" id="f-id" placeholder="DRV-02" />
-    <label>Name</label>
-    <input type="text" id="f-name" placeholder="Driver name" />
-    <label>Assign Bus</label>
-    <select id="f-bus">${busOptions('')}</select>
-    <div class="modal-actions">
-      <button class="btn ghost" onclick="closeModal()">Cancel</button>
-      <button class="btn" onclick="submitDriver()">Save</button>
-    </div>
-  `);
-};
+// ---------- DRIVERS CRUD ----------
+window.addDriver = () => openModal(`
+  <h2>Add Driver</h2>
+  <label>Driver ID</label><input type="text" id="f-id" placeholder="DRV-02" />
+  <label>Name</label><input type="text" id="f-name" placeholder="Driver name" />
+  <label>Assign Bus</label><select id="f-bus">${busOptions('')}</select>
+  <div class="modal-actions">
+    <button class="btn ghost" onclick="closeModal()">Cancel</button>
+    <button class="btn" onclick="submitDriver()">Save</button>
+  </div>`);
 
 window.editDriver = (id) => {
   const d = masterState.drivers.find(x => x.id === id);
   if (!d) return;
   openModal(`
     <h2>Edit Driver</h2>
-    <label>Driver ID</label>
-    <input type="text" id="f-id" value="${d.id}" disabled />
-    <label>Name</label>
-    <input type="text" id="f-name" value="${d.name || ''}" />
-    <label>Assign Bus</label>
-    <select id="f-bus">${busOptions(d.busId || '')}</select>
+    <label>Driver ID</label><input type="text" id="f-id" value="${d.id}" disabled />
+    <label>Name</label><input type="text" id="f-name" value="${d.name || ''}" />
+    <label>Assign Bus</label><select id="f-bus">${busOptions(d.busId || '')}</select>
     <div class="modal-actions">
       <button class="btn ghost" onclick="closeModal()">Cancel</button>
-      <button class="btn" onclick="submitDriver(true)">Update</button>
-    </div>
-  `);
+      <button class="btn" onclick="submitDriver()">Update</button>
+    </div>`);
 };
 
 window.submitDriver = async () => {
@@ -141,12 +133,10 @@ window.submitDriver = async () => {
   const busId = document.getElementById('f-bus').value || null;
   if (!id) return alert('Driver ID required');
   await fetch('/api/drivers', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id, name, busId })
   });
-  closeModal();
-  loadState();
+  closeModal(); loadState();
 };
 
 window.removeDriver = async (id) => {
@@ -155,38 +145,29 @@ window.removeDriver = async (id) => {
   loadState();
 };
 
-window.addBus = () => {
-  openModal(`
-    <h2>Add Bus</h2>
-    <label>Bus ID</label>
-    <input type="text" id="f-id" placeholder="BUS-03" />
-    <label>Bus Name</label>
-    <input type="text" id="f-name" placeholder="Bus 03" />
-    <label>Assign Driver</label>
-    <select id="f-driver">${driverOptions('')}</select>
-    <div class="modal-actions">
-      <button class="btn ghost" onclick="closeModal()">Cancel</button>
-      <button class="btn" onclick="submitBus()">Save</button>
-    </div>
-  `);
-};
+// ---------- BUSES CRUD ----------
+window.addBus = () => openModal(`
+  <h2>Add Bus</h2>
+  <label>Bus ID</label><input type="text" id="f-id" placeholder="BUS-03" />
+  <label>Bus Name</label><input type="text" id="f-name" placeholder="Bus 03" />
+  <label>Assign Driver</label><select id="f-driver">${driverOptions('')}</select>
+  <div class="modal-actions">
+    <button class="btn ghost" onclick="closeModal()">Cancel</button>
+    <button class="btn" onclick="submitBus()">Save</button>
+  </div>`);
 
 window.editBus = (id) => {
   const b = masterState.buses.find(x => x.id === id);
   if (!b) return;
   openModal(`
     <h2>Edit Bus</h2>
-    <label>Bus ID</label>
-    <input type="text" id="f-id" value="${b.id}" disabled />
-    <label>Bus Name</label>
-    <input type="text" id="f-name" value="${b.name || ''}" />
-    <label>Assign Driver</label>
-    <select id="f-driver">${driverOptions(b.driverId || '')}</select>
+    <label>Bus ID</label><input type="text" id="f-id" value="${b.id}" disabled />
+    <label>Bus Name</label><input type="text" id="f-name" value="${b.name || ''}" />
+    <label>Assign Driver</label><select id="f-driver">${driverOptions(b.driverId || '')}</select>
     <div class="modal-actions">
       <button class="btn ghost" onclick="closeModal()">Cancel</button>
       <button class="btn" onclick="submitBus()">Update</button>
-    </div>
-  `);
+    </div>`);
 };
 
 window.submitBus = async () => {
@@ -195,12 +176,10 @@ window.submitBus = async () => {
   const driverId = document.getElementById('f-driver').value || null;
   if (!id) return alert('Bus ID required');
   await fetch('/api/buses', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id, name, driverId })
   });
-  closeModal();
-  loadState();
+  closeModal(); loadState();
 };
 
 window.removeBus = async (id) => {
@@ -209,37 +188,29 @@ window.removeBus = async (id) => {
   loadState();
 };
 
-window.addStudent = () => {
-  openModal(`
-    <h2>Add Student</h2>
-    <label>Student ID</label>
-    <input type="text" id="f-id" placeholder="STU-003" />
-    <label>Name</label>
-    <input type="text" id="f-name" placeholder="Student name" />
-    <label>Assign Bus</label>
-    <select id="f-bus">${busOptions('')}</select>
-    <div class="checkbox-row">
-      <input type="checkbox" id="f-allow" checked />
-      <label for="f-allow" style="margin:0">Allow driver to see location</label>
-    </div>
-    <div class="modal-actions">
-      <button class="btn ghost" onclick="closeModal()">Cancel</button>
-      <button class="btn" onclick="submitStudent()">Save</button>
-    </div>
-  `);
-};
+// ---------- STUDENTS CRUD ----------
+window.addStudent = () => openModal(`
+  <h2>Add Student</h2>
+  <label>Student ID</label><input type="text" id="f-id" placeholder="STU-003" />
+  <label>Name</label><input type="text" id="f-name" placeholder="Student name" />
+  <label>Assign Bus</label><select id="f-bus">${busOptions('')}</select>
+  <div class="checkbox-row">
+    <input type="checkbox" id="f-allow" checked />
+    <label for="f-allow" style="margin:0">Allow driver to see location</label>
+  </div>
+  <div class="modal-actions">
+    <button class="btn ghost" onclick="closeModal()">Cancel</button>
+    <button class="btn" onclick="submitStudent()">Save</button>
+  </div>`);
 
 window.editStudent = (id) => {
   const s = masterState.students.find(x => x.id === id);
   if (!s) return;
   openModal(`
     <h2>Edit Student</h2>
-    <label>Student ID</label>
-    <input type="text" id="f-id" value="${s.id}" disabled />
-    <label>Name</label>
-    <input type="text" id="f-name" value="${s.name || ''}" />
-    <label>Assign Bus</label>
-    <select id="f-bus">${busOptions(s.busId || '')}</select>
+    <label>Student ID</label><input type="text" id="f-id" value="${s.id}" disabled />
+    <label>Name</label><input type="text" id="f-name" value="${s.name || ''}" />
+    <label>Assign Bus</label><select id="f-bus">${busOptions(s.busId || '')}</select>
     <div class="checkbox-row">
       <input type="checkbox" id="f-allow" ${s.allowDriverTrack ? 'checked' : ''} />
       <label for="f-allow" style="margin:0">Allow driver to see location</label>
@@ -247,8 +218,7 @@ window.editStudent = (id) => {
     <div class="modal-actions">
       <button class="btn ghost" onclick="closeModal()">Cancel</button>
       <button class="btn" onclick="submitStudent()">Update</button>
-    </div>
-  `);
+    </div>`);
 };
 
 window.submitStudent = async () => {
@@ -258,12 +228,10 @@ window.submitStudent = async () => {
   const allowDriverTrack = document.getElementById('f-allow').checked;
   if (!id) return alert('Student ID required');
   await fetch('/api/students', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id, name, busId, allowDriverTrack })
   });
-  closeModal();
-  loadState();
+  closeModal(); loadState();
 };
 
 window.removeStudent = async (id) => {
@@ -272,9 +240,126 @@ window.removeStudent = async (id) => {
   loadState();
 };
 
+// ---------- STOPS ----------
+function populateBusSelects() {
+  const opts = masterState.buses.map(b => `<option value="${b.id}">${b.id} – ${b.name}</option>`).join('');
+  const s1 = document.getElementById('stops-bus-select');
+  const s2 = document.getElementById('history-bus-select');
+  if (s1) s1.innerHTML = opts;
+  if (s2) s2.innerHTML = opts;
+  if (s1 && s1.value) renderStops(s1.value);
+}
+
+async function renderStops(busId) {
+  if (!busId) return;
+  const r = await fetch(`/api/stops/${encodeURIComponent(busId)}`);
+  const stops = await r.json();
+  const el = document.getElementById('stops-list');
+  el.innerHTML = stops.length
+    ? stops.map(s => `
+        <div class="list-item">
+          <div>
+            <div class="name">${s.name}</div>
+            <div class="meta">${Number(s.lat).toFixed(4)}, ${Number(s.lng).toFixed(4)}</div>
+          </div>
+          <button class="del-btn" onclick="removeStop(${s.id},'${busId}')">✕</button>
+        </div>`).join('')
+    : '<p style="color:#94a3b8;font-size:.8rem">No stops yet.</p>';
+}
+window.renderStops = renderStops;
+
+window.addStopPrompt = async () => {
+  const busId = document.getElementById('stops-bus-select')?.value;
+  if (!busId) return;
+  pickedCoords = null;
+  openModal(`
+    <h2>Add Stop for ${busId}</h2>
+    <label>Stop Name</label>
+    <input type="text" id="s-name" placeholder="e.g. Rizal Park" />
+    <label>Latitude</label>
+    <input type="text" id="s-lat" placeholder="e.g. 17.2810" />
+    <label>Longitude</label>
+    <input type="text" id="s-lng" placeholder="e.g. 78.5010" />
+    <label>Order (1,2,3…)</label>
+    <input type="text" id="s-order" value="1" />
+    <button class="btn ghost" style="width:100%;margin-top:10px" onclick="enablePickMode()">📍 Pick on map</button>
+    <p id="pick-status" style="font-size:0.75rem;color:#94a3b8;margin-top:6px;">Click map to choose location</p>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitStop('${busId}')">Save</button>
+    </div>`);
+};
+
+window.enablePickMode = () => {
+  pickMode = true;
+  document.getElementById('pick-status').textContent = 'Click anywhere on the map…';
+};
+
+map.on('click', (e) => {
+  if (!pickMode) return;
+  pickedCoords = { lat: e.latlng.lat, lng: e.latlng.lng };
+  const latEl = document.getElementById('s-lat');
+  const lngEl = document.getElementById('s-lng');
+  if (latEl) latEl.value = e.latlng.lat.toFixed(6);
+  if (lngEl) lngEl.value = e.latlng.lng.toFixed(6);
+  const status = document.getElementById('pick-status');
+  if (status) status.textContent = `Selected: ${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;
+  pickMode = false;
+});
+
+window.submitStop = async (busId) => {
+  const name = document.getElementById('s-name').value.trim();
+  const lat = parseFloat(document.getElementById('s-lat').value);
+  const lng = parseFloat(document.getElementById('s-lng').value);
+  const order = parseInt(document.getElementById('s-order').value || '1', 10);
+  if (!name || isNaN(lat) || isNaN(lng)) return alert('Name, lat, lng required');
+  await fetch('/api/stops', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ busId, name, lat, lng, sortOrder: order })
+  });
+  closeModal();
+  renderStops(busId);
+};
+
+window.removeStop = async (id, busId) => {
+  if (!confirm('Delete stop?')) return;
+  await fetch(`/api/stops/${id}`, { method: 'DELETE' });
+  renderStops(busId);
+};
+
+// ---------- HISTORY REPLAY ----------
+window.clearHistory = () => {
+  if (replayTimer) clearInterval(replayTimer);
+  if (replayPolyline) map.removeLayer(replayPolyline);
+  if (replayMarker) map.removeLayer(replayMarker);
+  replayPolyline = null; replayMarker = null; replayTimer = null;
+};
+
+window.loadHistory = async () => {
+  const busId = document.getElementById('history-bus-select')?.value;
+  if (!busId) return;
+  clearHistory();
+  const r = await fetch(`/api/history/${encodeURIComponent(busId)}?limit=800`);
+  const data = await r.json();
+  if (!data.points || !data.points.length) return alert('No history saved yet for ' + busId);
+
+  const latlngs = data.points.map(p => [p.lat, p.lng]);
+  replayPolyline = L.polyline(latlngs, { color: '#f59e0b', weight: 4 }).addTo(map);
+  map.fitBounds(replayPolyline.getBounds().pad(0.2));
+
+  let i = 0;
+  replayMarker = L.marker(latlngs[0], { icon: makeBusIcon() }).addTo(map);
+  replayTimer = setInterval(() => {
+    i++;
+    if (i >= latlngs.length) { clearInterval(replayTimer); replayTimer = null; return; }
+    replayMarker.setLatLng(latlngs[i]);
+    map.panTo(latlngs[i], { animate: true, duration: 0.4 });
+  }, 400);
+};
+
+// ---------- LIVE FLEET & STUDENTS ----------
 socket.on('fleet-snapshot', buses => buses.forEach(updateBus));
 socket.on('fleet-location', updateBus);
-
 socket.on('bus-offline', ({ busId }) => {
   const m = busMarkers.get(busId);
   if (m) { map.removeLayer(m); busMarkers.delete(busId); }
@@ -288,19 +373,16 @@ socket.on('bus-offline', ({ busId }) => {
 function updateBus(loc) {
   liveData.set(loc.busId, loc);
   const ll = [loc.lat, loc.lng];
-
   if (!busMarkers.has(loc.busId)) {
     busMarkers.set(loc.busId, L.marker(ll, { icon: makeBusIcon() }).addTo(map).bindPopup(loc.busId));
     map.setView(ll, 15);
   } else {
     busMarkers.get(loc.busId).setLatLng(ll);
   }
-
   if (!pathCoords.has(loc.busId)) pathCoords.set(loc.busId, []);
   const coords = pathCoords.get(loc.busId);
   coords.push(ll);
   if (coords.length > 500) coords.shift();
-
   if (livePaths.has(loc.busId)) map.removeLayer(livePaths.get(loc.busId));
   livePaths.set(loc.busId, L.polyline(coords, { color: '#22c55e', weight: 3 }).addTo(map));
   renderLive();
@@ -331,105 +413,8 @@ function renderLive() {
             <div class="meta">${new Date(b.ts).toLocaleTimeString()}</div>
           </div>
           <div class="meta">${Math.round(b.speed)} km/h</div>
-        </div>
-      `).join('')
+        </div>`).join('')
     : '<p style="color:#94a3b8;font-size:.8rem">No live vehicles.</p>';
 }
 
-// ============================================================
-// STOPS MANAGEMENT
-// ============================================================
-function populateBusSelects() {
-  const opts = masterState.buses.map(b => `<option value="${b.id}">${b.id} – ${b.name}</option>`).join('');
-  const s1 = document.getElementById('stops-bus-select');
-  const s2 = document.getElementById('history-bus-select');
-  if (s1) s1.innerHTML = opts;
-  if (s2) s2.innerHTML = opts;
-  if (s1) renderStops(s1.value);
-}
-
-async function renderStops(busId) {
-  if (!busId) return;
-  const r = await fetch(`/api/stops/${encodeURIComponent(busId)}`);
-  const stops = await r.json();
-  const el = document.getElementById('stops-list');
-  el.innerHTML = stops.length
-    ? stops.map(s => `
-        <div class="list-item">
-          <div>
-            <div class="name">${s.name}</div>
-            <div class="meta">${s.lat.toFixed(4)}, ${s.lng.toFixed(4)}</div>
-          </div>
-          <button class="del-btn" onclick="removeStop(${s.id},'${busId}')">✕</button>
-        </div>`).join('')
-    : '<p style="color:#94a3b8;font-size:.8rem">No stops yet.</p>';
-}
-
-window.addStopPrompt = async () => {
-  const busId = document.getElementById('stops-bus-select')?.value;
-  if (!busId) return;
-  const name = prompt('Stop name (e.g. Rizal Park):');
-  if (!name) return;
-  const lat = prompt('Latitude (e.g. 14.5830):');
-  const lng = prompt('Longitude (e.g. 120.9790):');
-  if (!lat || !lng) return;
-  await fetch('/api/stops', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ busId, name, lat: Number(lat), lng: Number(lng) })
-  });
-  renderStops(busId);
-};
-
-window.removeStop = async (id, busId) => {
-  if (!confirm('Delete stop?')) return;
-  await fetch(`/api/stops/${id}`, { method: 'DELETE' });
-  renderStops(busId);
-};
-
-// ============================================================
-// TRIP HISTORY REPLAY
-// ============================================================
-let replayPolyline = null;
-let replayMarker = null;
-let replayTimer = null;
-
-window.clearHistory = () => {
-  if (replayTimer) clearInterval(replayTimer);
-  if (replayPolyline) map.removeLayer(replayPolyline);
-  if (replayMarker) map.removeLayer(replayMarker);
-  replayPolyline = null; replayMarker = null; replayTimer = null;
-};
-
-window.loadHistory = async () => {
-  const busId = document.getElementById('history-bus-select')?.value;
-  if (!busId) return;
-  clearHistory();
-  const r = await fetch(`/api/history/${encodeURIComponent(busId)}?limit=800`);
-  const data = await r.json();
-  if (!data.points || !data.points.length) {
-    alert('No history saved yet for ' + busId);
-    return;
-  }
-
-  const latlngs = data.points.map(p => [p.lat, p.lng]);
-  replayPolyline = L.polyline(latlngs, { color: '#f59e0b', weight: 4 }).addTo(map);
-  map.fitBounds(replayPolyline.getBounds().pad(0.2));
-
-  let i = 0;
-  replayMarker = L.marker(latlngs[0], { icon: makeBusIcon() }).addTo(map);
-  replayTimer = setInterval(() => {
-    i++;
-    if (i >= latlngs.length) { clearInterval(replayTimer); replayTimer = null; return; }
-    replayMarker.setLatLng(latlngs[i]);
-    map.panTo(latlngs[i], { animate: true, duration: 0.4 });
-  }, 400);
-};
-
-// Call after state loads
-const _origLoadState = loadState;
-loadState = async function () {
-  await _origLoadState();
-  populateBusSelects();
-};
 loadState();
