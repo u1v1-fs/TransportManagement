@@ -416,4 +416,59 @@ function renderLive() {
     : '<p style="color:#94a3b8;font-size:.8rem">No live vehicles.</p>';
 }
 
+// ============================================================
+// DB INFO + EXPORT
+// ============================================================
+async function refreshDbInfo() {
+  try {
+    const r = await fetch('/api/db/info');
+    const d = await r.json();
+
+    const kb = (d.sizeBytes / 1024).toFixed(1);
+    const mb = (d.sizeBytes / 1024 / 1024).toFixed(2);
+    const capMb = (d.capacityBytes / 1024 / 1024).toFixed(0);
+
+    document.getElementById('db-info').innerHTML = `
+      <div><strong>DB size:</strong> ${kb} KB (${mb} MB)</div>
+      <div><strong>Capacity:</strong> ${capMb} MB</div>
+      <div><strong>Used:</strong> ${d.percentUsed}% (auto-export at ${d.autoExportPercent}%)</div>
+      <hr style="border-color:#334155;margin:6px 0">
+      <div>🚐 Drivers: ${d.counts.drivers}</div>
+      <div>🚌 Buses: ${d.counts.buses}</div>
+      <div>🎒 Students: ${d.counts.students}</div>
+      <div>🚏 Stops: ${d.counts.stops}</div>
+      <div>🛣 Locations: ${d.counts.locations}</div>
+      <div>🧭 Trips: ${d.counts.trips}</div>
+    `;
+
+    const expEl = document.getElementById('db-exports');
+    if (d.exports && d.exports.length) {
+      expEl.innerHTML = '<strong>Exports:</strong><br>' + d.exports.slice(0, 8).map(f => `
+        <div style="display:flex;justify-content:space-between;gap:6px;margin-top:4px;">
+          <a href="/exports/${f.filename}" download
+             style="color:#38bdf8;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+            ⬇ ${f.filename}
+          </a>
+          <span style="color:#94a3b8;">${(f.sizeBytes / 1024).toFixed(1)} KB</span>
+        </div>
+      `).join('');
+    } else {
+      expEl.innerHTML = '<span style="color:#94a3b8;">No exports yet.</span>';
+    }
+  } catch (e) { console.error('DB info error:', e); }
+}
+
+window.manualExport = async () => {
+  if (!confirm('Export all data to JSON and clean up locations/trips from DB?')) return;
+  try {
+    const r = await fetch('/api/db/export', { method: 'POST' });
+    const data = await r.json();
+    alert(`Exported ${data.filename}\nLocations: ${data.counts.locations}, Trips: ${data.counts.trips}`);
+    refreshDbInfo();
+  } catch (e) { alert('Export failed: ' + e.message); }
+};
+
+// Load DB info on start and every 15s
+refreshDbInfo();
+setInterval(refreshDbInfo, 15000);
 loadState();

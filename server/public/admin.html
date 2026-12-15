@@ -141,6 +141,16 @@
           <button class="btn ghost" style="width:100%;margin-top:6px" onclick="clearHistory()">Clear replay</button>
         </div>
 
+                <div class="admin-section">
+          <h3>💾 Database</h3>
+          <div id="db-info" class="stat-box" style="font-size:0.8rem;">
+            Loading DB info…
+          </div>
+          <button class="btn" style="width:100%;margin-bottom:6px" onclick="manualExport()">📦 Export &amp; Cleanup now</button>
+          <div id="db-exports" style="font-size:0.75rem;"></div>
+        </div>
+
+
         <div class="admin-section">
           <h3>📡 Live Vehicles</h3>
           <div id="live-list"></div>
