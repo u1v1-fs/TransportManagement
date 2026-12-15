@@ -61,7 +61,15 @@ db.serialize(() => {
     id TEXT PRIMARY KEY, name TEXT, busId TEXT,
     allowDriverTrack INTEGER DEFAULT 0, stopId INTEGER
   )`);
-  db.run(`CREATE TABLE IF NOT EXISTS trips (id INTEGER PRIMARY KEY AUTOINCREMENT, busId TEXT, driverId TEXT, startedAt INTEGER, endedAt INTEGER)`);
+  db.run(`CREATE TABLE IF NOT EXISTS trips (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    busId TEXT, driverId TEXT,
+    startedAt INTEGER, endedAt INTEGER,
+    distanceM REAL DEFAULT 0,
+    avgSpeed REAL DEFAULT 0,
+    maxSpeed REAL DEFAULT 0,
+    points INTEGER DEFAULT 0
+  )`);
   db.run(`CREATE TABLE IF NOT EXISTS locations (id INTEGER PRIMARY KEY AUTOINCREMENT, busId TEXT, lat REAL, lng REAL, speed REAL, heading REAL, ts INTEGER)`);
   db.run(`CREATE TABLE IF NOT EXISTS stops (id INTEGER PRIMARY KEY AUTOINCREMENT, busId TEXT, name TEXT, lat REAL, lng REAL, sortOrder INTEGER DEFAULT 0)`);
   db.run(`CREATE TABLE IF NOT EXISTS sos_alerts (
@@ -79,12 +87,19 @@ db.serialize(() => {
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     studentId TEXT, busId TEXT, stopId INTEGER, stopName TEXT, ts INTEGER
   )`);
-  // Safe migration for existing DBs
+
+  // Safe migrations
   db.run(`ALTER TABLE students ADD COLUMN stopId INTEGER`, err => {
     if (err && !String(err.message).includes('duplicate column')) {
       console.error('ALTER students error:', err.message);
     }
   });
+  ['distanceM REAL DEFAULT 0', 'avgSpeed REAL DEFAULT 0', 'maxSpeed REAL DEFAULT 0', 'points INTEGER DEFAULT 0']
+    .forEach(col => {
+      db.run(`ALTER TABLE trips ADD COLUMN ${col}`, err => {
+        if (err && !String(err.message).includes('duplicate column')) { /* ignore */ }
+      });
+    });
 });
 
 const runQuery = (sql, p = []) => new Promise((res, rej) =>
@@ -159,6 +174,7 @@ async function seedDefaults() {
 
 const activeBuses = new Map();
 const activeStudents = new Map();
+const activeTrips = new Map(); // busId -> { tripId, startedAt, speeds, distanceM, maxSpeed, points, lastLat, lastLng }
 const lastSave = new Map();
 const lastNotified = new Map();
 
@@ -214,7 +230,7 @@ async function checkAutoExport() {
 }
 
 // ============================================================
-// PUSH HELPERS
+// PUSH + TRIP HELPERS
 // ============================================================
 function haversineMeters(lat1, lng1, lat2, lng2) {
   const R = 6371000;
@@ -275,6 +291,42 @@ async function checkArrivalNotifications(busId, lat, lng) {
     io.to(`bus-${busId}`).emit('arrival-alert', payload);
     console.log(`🔔 Arrival push sent: ${busId} near ${stop.name}`);
   }
+}
+
+async function startTrip(busId, driverId) {
+  if (activeTrips.has(busId)) return activeTrips.get(busId);
+
+  const startedAt = Date.now();
+  const r = await runQuery(
+    'INSERT INTO trips (busId,driverId,startedAt,endedAt,distanceM,avgSpeed,maxSpeed,points) VALUES (?,?,?,?,0,0,0,0)',
+    [busId, driverId || null, startedAt, null]
+  );
+  const trip = {
+    tripId: r.id, busId, driverId,
+    startedAt, speeds: [], distanceM: 0, maxSpeed: 0, points: 0,
+    lastLat: null, lastLng: null
+  };
+  activeTrips.set(busId, trip);
+  console.log(`🚌 Trip #${r.id} started for ${busId} (driver ${driverId || '-'})`);
+  return trip;
+}
+
+async function stopTrip(busId) {
+  const trip = activeTrips.get(busId);
+  if (!trip) return null;
+
+  const endedAt = Date.now();
+  const avgSpeed = trip.speeds.length
+    ? trip.speeds.reduce((a, b) => a + b, 0) / trip.speeds.length
+    : 0;
+
+  await runQuery(
+    'UPDATE trips SET endedAt=?, distanceM=?, avgSpeed=?, maxSpeed=?, points=? WHERE id=?',
+    [endedAt, trip.distanceM, avgSpeed, trip.maxSpeed, trip.points, trip.tripId]
+  );
+  activeTrips.delete(busId);
+  console.log(`🏁 Trip #${trip.tripId} ended for ${busId} — ${(trip.distanceM/1000).toFixed(2)} km, ${trip.points} pts`);
+  return { tripId: trip.tripId, busId, endedAt, distanceM: trip.distanceM, avgSpeed, maxSpeed: trip.maxSpeed, points: trip.points };
 }
 
 // ============================================================
@@ -406,6 +458,97 @@ app.post('/api/sos/:id/ack', async (req, res) => {
     io.to('dashboard').emit('sos-acknowledged', updated);
     io.to(`bus-${updated.busId}`).emit('sos-acknowledged', updated);
     res.json({ ok: true, alert: updated });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ============================================================
+// TRIP REPORTS + CSV
+// ============================================================
+app.get('/api/trips', async (req, res) => {
+  const date = req.query.date || new Date().toISOString().slice(0, 10);
+  const start = new Date(date + 'T00:00:00').getTime();
+  const end   = new Date(date + 'T23:59:59.999').getTime();
+  try {
+    const rows = await allQuery(
+      'SELECT * FROM trips WHERE startedAt BETWEEN ? AND ? ORDER BY startedAt ASC',
+      [start, end]
+    );
+    res.json({ date, trips: rows });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/reports/daily', async (req, res) => {
+  const date = req.query.date || new Date().toISOString().slice(0, 10);
+  const start = new Date(date + 'T00:00:00').getTime();
+  const end   = new Date(date + 'T23:59:59.999').getTime();
+  try {
+    const trips = await allQuery(
+      'SELECT * FROM trips WHERE startedAt BETWEEN ? AND ? ORDER BY startedAt ASC',
+      [start, end]
+    );
+    const byBus = {};
+    for (const t of trips) {
+      if (!byBus[t.busId]) byBus[t.busId] = {
+        busId: t.busId, trips: 0, distanceM: 0, durationMs: 0,
+        maxSpeed: 0, points: 0
+      };
+      const b = byBus[t.busId];
+      b.trips += 1;
+      b.distanceM += (t.distanceM || 0);
+      b.maxSpeed = Math.max(b.maxSpeed, t.maxSpeed || 0);
+      b.points += (t.points || 0);
+      b.durationMs += ((t.endedAt || Date.now()) - (t.startedAt || 0));
+    }
+    const summary = Object.values(byBus).map(b => ({
+      busId: b.busId,
+      trips: b.trips,
+      distanceKm: Number((b.distanceM / 1000).toFixed(2)),
+      durationMin: Math.round(b.durationMs / 60000),
+      avgSpeedKmh: b.durationMs > 0
+        ? Number(((b.distanceM / 1000) / (b.durationMs / 3600000)).toFixed(1))
+        : 0,
+      maxSpeedKmh: Math.round(b.maxSpeed),
+      points: b.points
+    }));
+    res.json({ date, summary, trips });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/reports/daily.csv', async (req, res) => {
+  const date = req.query.date || new Date().toISOString().slice(0, 10);
+  const start = new Date(date + 'T00:00:00').getTime();
+  const end   = new Date(date + 'T23:59:59.999').getTime();
+  try {
+    const trips = await allQuery(
+      'SELECT * FROM trips WHERE startedAt BETWEEN ? AND ? ORDER BY startedAt ASC',
+      [start, end]
+    );
+
+    const header = ['TripID','BusID','DriverID','Start','End','DurationMin','DistanceKm','AvgSpeedKmh','MaxSpeedKmh','Points'];
+    const lines = [header.join(',')];
+
+    for (const t of trips) {
+      const durationMin = ((t.endedAt || Date.now()) - (t.startedAt || 0)) / 60000;
+      const distanceKm  = (t.distanceM || 0) / 1000;
+      const avgKmh = durationMin > 0 ? (distanceKm / (durationMin / 60)) : 0;
+      lines.push([
+        t.id,
+        t.busId,
+        t.driverId || '',
+        new Date(t.startedAt).toISOString(),
+        t.endedAt ? new Date(t.endedAt).toISOString() : '',
+        durationMin.toFixed(1),
+        distanceKm.toFixed(2),
+        avgKmh.toFixed(1),
+        Math.round(t.maxSpeed || 0),
+        t.points || 0
+      ].join(','));
+    }
+
+    const csv = lines.join('\n');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="trip-report-${date}.csv"`);
+    res.send(csv);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -543,7 +686,7 @@ app.get('/api/route', async (req, res) => {
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
-// ETA to student's own home stop (must be before /api/eta/:busId to avoid 'student' being treated as busId)
+// ETA to student's own home stop (MUST be before /api/eta/:busId)
 app.get('/api/eta/student/:studentId', async (req, res) => {
   const s = await getQuery('SELECT * FROM students WHERE id=?', [req.params.studentId]);
   if (!s) return res.status(404).json({ error: 'student not found' });
@@ -567,37 +710,6 @@ app.get('/api/eta/student/:studentId', async (req, res) => {
       from: { lat: current.lat, lng: current.lng }
     });
   } catch (e) { res.status(502).json({ error: 'OSRM failed: ' + e.message }); }
-});
-
-// ✅ MUST come BEFORE /api/eta/:busId
-app.get('/api/eta/student/:studentId', async (req, res) => {
-  const s = await getQuery('SELECT * FROM students WHERE id=?', [req.params.studentId]);
-  if (!s) return res.status(404).json({ error: 'student not found' });
-  if (!s.stopId) return res.json({ stop: null, eta: null });
-  const stop = await getQuery('SELECT * FROM stops WHERE id=?', [s.stopId]);
-  if (!stop) return res.json({ stop: null, eta: null });
-
-  const current = activeBuses.get(s.busId);
-  if (!current) return res.json({ stop, eta: null, distance_m: null, live: false });
-
-  try {
-    const r = await fetch(
-      `https://router.project-osrm.org/route/v1/driving/${current.lng},${current.lat};${stop.lng},${stop.lat}?overview=false`
-    );
-    const j = await r.json();
-    const rt = j.routes?.[0];
-    res.json({
-      stop, live: true, busId: s.busId,
-      distance_m: rt?.distance ?? null,
-      eta_seconds: rt?.duration ?? null,
-      from: { lat: current.lat, lng: current.lng }
-    });
-  } catch (e) { res.status(502).json({ error: 'OSRM failed: ' + e.message }); }
-});
-
-// Generic ETA for all stops (must come AFTER /api/eta/student/:studentId)
-app.get('/api/eta/:busId', async (req, res) => {
-  // ...
 });
 
 app.get('/api/eta/:busId', async (req, res) => {
@@ -636,6 +748,9 @@ io.on('connection', socket => {
 
   if (role === 'driver' && busId) {
     socket.join(`bus-${busId}`);
+    socket.on('trip-start', async () => { await startTrip(busId, userId); });
+    socket.on('trip-stop', async () => { await stopTrip(busId); });
+
     socket.on('driver-location', async pkt => {
       const loc = {
         busId, driverId: userId,
@@ -647,6 +762,19 @@ io.on('connection', socket => {
       io.to(`bus-${busId}`).emit('location-update', loc);
       io.to('admins').emit('fleet-location', loc);
       io.to('dashboard').emit('fleet-location', loc);
+
+      // Accumulate trip stats
+      const trip = activeTrips.get(busId);
+      if (trip) {
+        trip.speeds.push(loc.speed);
+        trip.maxSpeed = Math.max(trip.maxSpeed, loc.speed);
+        trip.points += 1;
+        if (trip.lastLat != null && trip.lastLng != null) {
+          trip.distanceM += haversineMeters(trip.lastLat, trip.lastLng, loc.lat, loc.lng);
+        }
+        trip.lastLat = loc.lat;
+        trip.lastLng = loc.lng;
+      }
 
       if (!lastSave.has(busId) || Date.now() - lastSave.get(busId) > 10000) {
         lastSave.set(busId, Date.now());
@@ -687,7 +815,8 @@ io.on('connection', socket => {
         if (st.busId === busId) socket.emit('student-location-update', st);
     });
 
-    socket.on('disconnect', () => {
+    socket.on('disconnect', async () => {
+      await stopTrip(busId).catch(() => {});
       activeBuses.delete(busId);
       io.to('admins').emit('bus-offline', { busId });
       io.to('dashboard').emit('bus-offline', { busId });

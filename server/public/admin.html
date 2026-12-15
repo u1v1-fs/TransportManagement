@@ -162,6 +162,19 @@
         </div>
 
         <div class="admin-section">
+          <h3>📈 Daily Reports</h3>
+          <input type="date" id="report-date" class="select-box" onchange="loadDailyReport()" />
+          <button class="btn" style="width:100%;margin-bottom:6px" onclick="loadDailyReport()">🔄 Refresh</button>
+          <a id="csv-download-link" class="btn ghost"
+             style="display:block;text-align:center;text-decoration:none;padding:8px;border-radius:8px;margin-bottom:6px"
+             href="#" download>⬇ Download CSV</a>
+          <div id="report-summary" style="font-size:0.8rem;margin-top:6px;">
+            <p style="color:#94a3b8;">Pick a date to load report.</p>
+          </div>
+          <div id="report-trips" style="font-size:0.75rem;margin-top:10px;"></div>
+        </div>
+
+        <div class="admin-section">
           <h3>💾 Database</h3>
           <div id="db-info" class="stat-box" style="font-size:0.8rem;">Loading DB info…</div>
           <button class="btn" style="width:100%;margin-bottom:6px" onclick="manualExport()">📦 Export &amp; Cleanup now</button>

@@ -82,6 +82,7 @@ function startTrip() {
   document.getElementById('start-btn').disabled = true;
   document.getElementById('stop-btn').disabled  = false;
   document.getElementById('status-banner').textContent = '🟢 Trip active — broadcasting GPS';
+  socket.emit('trip-start');
   beginGPS();
 }
 
@@ -138,6 +139,7 @@ function stopTrip() {
   document.getElementById('status-banner').textContent = '⚪ Trip stopped';
   document.getElementById('start-btn').disabled = false;
   document.getElementById('stop-btn').disabled  = true;
+  if (socket && socket.connected) socket.emit('trip-stop');
 }
 
 function triggerSOS() {
