@@ -19,10 +19,9 @@ app.use(express.json());
 // AUTO-DETECT PUBLIC FOLDER (works on localhost & Railway)
 // ============================================================
 const candidates = [
-  path.join(__dirname, '..', 'public'),
   path.join(__dirname, 'public'),
+  path.join(__dirname, '..', 'public'),
   path.join(process.cwd(), 'public'),
-  path.join(process.cwd(), '..', 'public'),
   '/app/public'
 ];
 
