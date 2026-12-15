@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>School Transport System</title>
   <link rel="stylesheet" href="css/style.css" />
   <link rel="manifest" href="/manifest.json" />
@@ -14,253 +14,47 @@
   <meta name="apple-mobile-web-app-title" content="School Bus" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <style>
-    .landing {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      min-height: 100vh;
-      padding: 24px 16px 64px;
-      background:
-        radial-gradient(circle at 20% 20%, rgba(59,130,246,0.14), transparent 45%),
-        radial-gradient(circle at 80% 80%, rgba(34,197,94,0.10), transparent 45%),
-        #0f172a;
+    .login-box { margin: 16px 0 10px; text-align: left; }
+    .login-box label { display: block; font-size: 0.75rem; color: #94a3b8; margin: 8px 0 4px; }
+    .login-box input {
+      width: 100%; padding: 9px 11px; border-radius: 8px;
+      border: 1px solid #475569; background: #0f172a; color: #e2e8f0; font-size: 0.9rem;
     }
-
-    .landing-card {
-      background: rgba(30, 41, 59, 0.92);
-      border: 1px solid rgba(148, 163, 184, 0.18);
-      backdrop-filter: blur(12px);
-      padding: 32px 28px 26px;
-      border-radius: 20px;
-      max-width: 480px;
-      width: 100%;
-      text-align: center;
-      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
-      position: relative;
-      overflow: hidden;
-    }
-
-    .landing-card::before {
-      content: '';
-      position: absolute;
-      inset: 0;
-      border-radius: 20px;
-      padding: 1px;
-      background: linear-gradient(135deg, rgba(56,189,248,0.45), rgba(34,197,94,0.35), transparent 70%);
-      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-      -webkit-mask-composite: xor;
-      mask-composite: exclude;
-      pointer-events: none;
-    }
-
-    .brand-header {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      margin-bottom: 8px;
-    }
-
-    .brand-logo {
-      width: 96px;
-      height: 96px;
-      border-radius: 20px;
-      object-fit: cover;
-      box-shadow: 0 0 0 2px rgba(56,189,248,0.35), 0 8px 24px rgba(0,0,0,0.45);
-      margin-bottom: 12px;
-      transition: transform 0.25s ease;
-    }
-    .brand-logo:hover { transform: scale(1.04); }
-
-    .brand-title {
-      font-size: 1.65rem;
-      font-weight: 700;
-      letter-spacing: 0.3px;
-      margin-bottom: 4px;
-      background: linear-gradient(90deg, #38bdf8, #22c55e);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-
-    .brand-sub {
-      color: #94a3b8;
-      font-size: 0.9rem;
-      margin-bottom: 18px;
-    }
-
-    /* Login Form */
-    .login-box {
-      text-align: left;
-      margin: 0 0 10px;
-      transition: all 0.25s ease;
-    }
-
-    .field {
-      margin-bottom: 12px;
-      position: relative;
-    }
-
-    .field label {
-      display: block;
-      font-size: 0.72rem;
-      text-transform: uppercase;
-      letter-spacing: 0.6px;
-      color: #94a3b8;
-      margin-bottom: 5px;
-    }
-
-    .field input {
-      width: 100%;
-      padding: 11px 14px;
-      border-radius: 10px;
-      border: 1px solid #334155;
-      background: #0f172a;
-      color: #e2e8f0;
-      font-size: 0.92rem;
-      transition: border-color 0.2s, box-shadow 0.2s;
-    }
-
-    .field input:focus {
-      outline: none;
-      border-color: #38bdf8;
-      box-shadow: 0 0 0 3px rgba(56,189,248,0.18);
-    }
-
-    .toggle-pw {
-      position: absolute;
-      right: 12px;
-      top: 31px;
-      background: transparent;
-      border: none;
-      color: #94a3b8;
-      cursor: pointer;
-      font-size: 0.95rem;
-    }
-    .toggle-pw:hover { color: #38bdf8; }
-
-    .remember-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 0.78rem;
-      color: #94a3b8;
-      margin: 4px 0 14px;
-    }
-
-    .login-btn {
-      width: 100%;
-      padding: 12px;
-      border-radius: 10px;
-      font-weight: 700;
-      font-size: 0.95rem;
-      background: linear-gradient(90deg, #3b82f6, #22c55e);
-      border: none;
-      color: white;
-      cursor: pointer;
-      transition: transform 0.15s, box-shadow 0.2s;
-    }
-    .login-btn:hover {
-      transform: translateY(-1px);
-      box-shadow: 0 8px 20px rgba(34,197,94,0.28);
-    }
-
-    /* Portal Grid */
-    #portal-grid {
-      display: none;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px;
-      margin-top: 8px;
-    }
-    #portal-grid.visible {
-      display: grid;
-      animation: fadeSlide 0.28s ease;
-    }
-
-    @keyframes fadeSlide {
-      from { opacity: 0; transform: translateY(8px); }
-      to   { opacity: 1; transform: translateY(0); }
-    }
-
-    .portal-btn {
-      padding: 16px 12px;
-      border-radius: 12px;
-      font-size: 0.95rem;
-      font-weight: 700;
-      border: none;
-      color: white;
-      cursor: pointer;
-      transition: transform 0.15s, box-shadow 0.2s;
-    }
-    .portal-btn:hover {
-      transform: translateY(-2px);
-      box-shadow: 0 6px 18px rgba(0,0,0,0.35);
-    }
-    .portal-btn.admin {
-      box-shadow: 0 0 0 2px rgba(56,189,248,0.45);
-    }
-
-    #quick-login { margin-top: 14px; }
-
+    .login-box input:focus { outline: none; border-color: #3b82f6; }
+    .login-btn { width: 100%; margin-top: 12px; }
+    #portal-grid { display: none; }
+    #portal-grid.visible { display: grid; }
     .user-badge {
-      margin-top: 14px;
-      font-size: 0.78rem;
-      color: #94a3b8;
-      background: rgba(15, 23, 42, 0.7);
-      border: 1px solid #334155;
-      padding: 6px 10px;
-      border-radius: 999px;
-      display: inline-block;
+      font-size: 0.8rem; color: #94a3b8; margin-top: 12px;
+      display: flex; align-items: center; justify-content: center; gap: 10px;
     }
-
-    footer {
-      position: fixed;
-      bottom: 0;
-      left: 0;
-      width: 100%;
-      text-align: center;
-      padding: 11px;
-      font-size: 0.78rem;
-      color: #94a3b8;
-      background: rgba(30, 41, 59, 0.92);
-      border-top: 1px solid #334155;
-      backdrop-filter: blur(6px);
-      z-index: 10;
+    .brand-logo {
+      display: block; margin: 0 auto 12px auto;
+      width: 96px; height: 96px; border-radius: 16px;
+      object-fit: cover; box-shadow: 0 4px 14px rgba(0,0,0,0.4);
     }
-    footer strong { color: #38bdf8; }
-
-    @media (max-width: 480px) {
-      .landing-card { padding: 24px 18px 22px; }
-      .brand-title { font-size: 1.4rem; }
-      .portal-btn { padding: 14px 10px; font-size: 0.88rem; }
+    .logout-link {
+      background: transparent; border: 1px solid #475569;
+      color: #38bdf8; padding: 4px 10px; border-radius: 999px;
+      cursor: pointer; font-size: 0.72rem; font-weight: 600;
     }
+    .logout-link:hover { background: #0c4a6e; }
   </style>
 </head>
 <body class="landing">
   <div class="landing-card">
-    <div class="brand-header">
-      <img src="/icon-192.png" alt="U1V1 Logo" class="brand-logo" />
-      <div class="brand-title">School Transport System</div>
-      <div class="brand-sub">Real-time Bus Tracking &amp; Fleet Management</div>
-    </div>
+    <img src="/icon-192.png" alt="U1V1 Logo" class="brand-logo" />
+    <h1>🚌 School Transport System</h1>
+    <p>Enter username to continue:</p>
 
-    <!-- Username / Password Form -->
     <div class="login-box" id="login-box">
-      <div class="field">
-        <label for="username">Username</label>
-        <input type="text" id="username" placeholder="Enter username" autocomplete="off" />
-      </div>
-      <div class="field">
-        <label for="password">Password</label>
-        <input type="password" id="password" placeholder="Any password" />
-        <button type="button" class="toggle-pw" id="toggle-pw" title="Show/Hide password">👁</button>
-      </div>
-      <div class="remember-row">
-        <input type="checkbox" id="remember-me" checked />
-        <label for="remember-me" style="margin:0;text-transform:none;letter-spacing:0;">Remember me on this device</label>
-      </div>
-      <button class="login-btn" id="login-submit">Continue →</button>
+      <label for="username">Username</label>
+      <input type="text" id="username" placeholder="Enter username" autocomplete="off" />
+      <label for="password">Password</label>
+      <input type="password" id="password" placeholder="Any password" />
+      <button class="btn login-btn" id="login-submit">Continue</button>
     </div>
 
-    <!-- Portal Buttons -->
     <div class="portal-grid" id="portal-grid">
       <button class="portal-btn dashboard" onclick="go('dashboard')">📊 Dashboard</button>
       <button class="portal-btn admin" id="admin-btn" onclick="go('admin')">⚙️ Admin</button>
@@ -268,13 +62,16 @@
       <button class="portal-btn student" onclick="go('student')">🎒 Student</button>
     </div>
 
-    <div id="quick-login"></div>
-    <div class="user-badge" id="user-badge" style="display:none;"></div>
+    <div id="quick-login" style="margin-top:16px"></div>
+
+    <div class="user-badge" id="user-badge" style="display:none;">
+      <span id="user-badge-text"></span>
+      <button class="logout-link" onclick="switchUser()">🔄 Switch User</button>
+    </div>
   </div>
 
   <script src="js/auth.js"></script>
   <script>
-    // Encoded power-user name (H a b i b) — not plain text in HTML source
     const POWER_USER = String.fromCharCode(72, 97, 98, 105, 98);
 
     function isPowerUser(u) {
@@ -282,32 +79,30 @@
     }
 
     function showPortals(username) {
-      const grid = document.getElementById('portal-grid');
-      const adminBtn = document.getElementById('admin-btn');
-      const badge = document.getElementById('user-badge');
-
-      grid.classList.add('visible');
+      document.getElementById('portal-grid').classList.add('visible');
       document.getElementById('login-box').style.display = 'none';
-
-      // Only show Admin button when username matches the power user
-      adminBtn.style.display = isPowerUser(username) ? 'block' : 'none';
-
-      badge.style.display = 'inline-block';
-      badge.textContent = `Logged in as: ${username}`;
+      document.getElementById('admin-btn').style.display = isPowerUser(username) ? 'block' : 'none';
+      const badge = document.getElementById('user-badge');
+      badge.style.display = 'flex';
+      document.getElementById('user-badge-text').textContent = `Logged in as: ${username}`;
       renderQuickLogin();
     }
 
     function handleContinue() {
       const u = document.getElementById('username').value.trim();
       if (!u) return alert('Please enter a username');
-
-      const remember = document.getElementById('remember-me').checked;
-      if (remember) {
-        localStorage.setItem('transport_username', u);
-      } else {
-        localStorage.removeItem('transport_username');
-      }
+      localStorage.setItem('transport_username', u);
       showPortals(u);
+    }
+
+    function switchUser() {
+      localStorage.removeItem('transport_username');
+      document.getElementById('username').value = '';
+      document.getElementById('password').value = '';
+      document.getElementById('portal-grid').classList.remove('visible');
+      document.getElementById('user-badge').style.display = 'none';
+      document.getElementById('login-box').style.display = 'block';
+      document.getElementById('quick-login').innerHTML = '';
     }
 
     function renderQuickLogin() {
@@ -316,12 +111,12 @@
       const lastStudent = getLastId('student');
       let html = '';
       if (lastDriver) {
-        html += `<button class="btn success" style="width:100%;margin-bottom:8px;padding:11px" onclick="quickLogin('driver','${lastDriver}')">
+        html += `<button class="btn success" style="width:100%;margin-bottom:8px" onclick="quickLogin('driver','${lastDriver}')">
           ▶ Continue as Driver (${lastDriver})
         </button>`;
       }
       if (lastStudent) {
-        html += `<button class="btn" style="width:100%;margin-bottom:8px;padding:11px" onclick="quickLogin('student','${lastStudent}')">
+        html += `<button class="btn" style="width:100%;margin-bottom:8px" onclick="quickLogin('student','${lastStudent}')">
           ▶ Continue as Student (${lastStudent})
         </button>`;
       }
@@ -343,25 +138,18 @@
         catch (e) { alert(e.message); }
         return;
       }
-
       const lastId = getLastId(role);
       const id = prompt(`Enter your ${role === 'driver' ? 'Driver ID' : 'Student ID'}:`, lastId);
       if (!id) return;
-
       try { await login(role, id.trim()); window.location.href = role + '.html'; }
       catch (e) { alert(e.message); }
     }
 
     document.getElementById('login-submit').onclick = handleContinue;
-    document.getElementById('password').addEventListener('keydown', (e) => {
+    document.getElementById('password').addEventListener('keydown', e => {
       if (e.key === 'Enter') handleContinue();
     });
-    document.getElementById('toggle-pw').onclick = () => {
-      const p = document.getElementById('password');
-      p.type = p.type === 'password' ? 'text' : 'password';
-    };
 
-    // Auto-restore session if saved
     const savedUser = localStorage.getItem('transport_username');
     if (savedUser) {
       document.getElementById('username').value = savedUser;
@@ -375,8 +163,8 @@
     }
   </script>
 
-  <footer>
-    Prepared by <strong>Habib</strong>, Jazak Allahu Khayran
+  <footer style="text-align:center;padding:12px;font-size:0.8rem;color:#94a3b8;background:#1e293b;border-top:1px solid #334155;width:100%;position:fixed;bottom:0;left:0;">
+    Prepared by <strong style="color:#38bdf8;">Habib</strong>, Jazak Allahu Khayran
   </footer>
 </body>
 </html>
