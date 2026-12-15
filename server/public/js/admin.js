@@ -5,7 +5,6 @@ const map = L.map('map').setView([17.2778, 78.4962], 13);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '© OpenStreetMap contributors'
 }).addTo(map);
-
 setTimeout(() => map.invalidateSize(), 300);
 window.addEventListener('resize', () => map.invalidateSize());
 
@@ -17,18 +16,11 @@ const pathCoords = new Map();
 const stopMarkers = new Map();
 
 let masterState = { drivers: [], buses: [], students: [] };
-let replayPolyline = null;
-let replayMarker = null;
-let replayTimer = null;
-let pickMode = false;
-let pickedCoords = null;
+let replayPolyline = null, replayMarker = null, replayTimer = null;
+let pickMode = false, pickedCoords = null;
 
 const socket = connectSocket('admin');
-socket.on('connect', () => {
-  setConnectionUI(true);
-  socket.emit('request-fleet');
-  socket.emit('request-students');
-});
+socket.on('connect', () => { setConnectionUI(true); socket.emit('request-fleet'); socket.emit('request-students'); });
 socket.on('disconnect', () => setConnectionUI(false));
 socket.on('connect_error', err => console.error('Socket error:', err.message));
 
@@ -45,10 +37,7 @@ async function loadState() {
 function renderDrivers(drivers) {
   document.getElementById('drivers-list').innerHTML = drivers.map(d => `
     <div class="list-item">
-      <div>
-        <div class="name">${d.name || d.id}</div>
-        <div class="meta">ID: ${d.id} · Bus: ${d.busId || '—'}</div>
-      </div>
+      <div><div class="name">${d.name || d.id}</div><div class="meta">ID: ${d.id} · Bus: ${d.busId || '—'}</div></div>
       <div class="item-actions">
         <button class="edit-btn" onclick="editDriver('${d.id}')">✎</button>
         <button class="del-btn" onclick="removeDriver('${d.id}')">✕</button>
@@ -58,10 +47,7 @@ function renderDrivers(drivers) {
 function renderBuses(buses) {
   document.getElementById('buses-list').innerHTML = buses.map(b => `
     <div class="list-item">
-      <div>
-        <div class="name">${b.name || b.id}</div>
-        <div class="meta">ID: ${b.id} · Driver: ${b.driverId || '—'}</div>
-      </div>
+      <div><div class="name">${b.name || b.id}</div><div class="meta">ID: ${b.id} · Driver: ${b.driverId || '—'}</div></div>
       <div class="item-actions">
         <button class="edit-btn" onclick="editBus('${b.id}')">✎</button>
         <button class="del-btn" onclick="removeBus('${b.id}')">✕</button>
@@ -71,10 +57,7 @@ function renderBuses(buses) {
 function renderStudents(students) {
   document.getElementById('students-list').innerHTML = students.map(s => `
     <div class="list-item">
-      <div>
-        <div class="name">${s.name || s.id}</div>
-        <div class="meta">ID: ${s.id} · Bus: ${s.busId || '—'} · ${s.allowDriverTrack ? '✅' : '❌'}</div>
-      </div>
+      <div><div class="name">${s.name || s.id}</div><div class="meta">ID: ${s.id} · Bus: ${s.busId || '—'} · ${s.allowDriverTrack ? '✅' : '❌'}</div></div>
       <div class="item-actions">
         <button class="edit-btn" onclick="editStudent('${s.id}')">✎</button>
         <button class="del-btn" onclick="removeStudent('${s.id}')">✕</button>
@@ -82,7 +65,7 @@ function renderStudents(students) {
     </div>`).join('');
 }
 
-// ---------- MODAL HELPERS ----------
+// ---------- MODAL ----------
 function openModal(html) {
   document.getElementById('modal-box').innerHTML = html;
   document.getElementById('modal-backdrop').classList.add('open');
@@ -102,7 +85,7 @@ function driverOptions(selected) {
       `<option value="${d.id}" ${d.id === selected ? 'selected' : ''}>${d.id} – ${d.name}</option>`).join('');
 }
 
-// ---------- DRIVERS CRUD ----------
+// ---------- DRIVER CRUD ----------
 window.addDriver = () => openModal(`
   <h2>Add Driver</h2>
   <label>Driver ID</label><input type="text" id="f-id" placeholder="DRV-02" />
@@ -114,8 +97,7 @@ window.addDriver = () => openModal(`
   </div>`);
 
 window.editDriver = (id) => {
-  const d = masterState.drivers.find(x => x.id === id);
-  if (!d) return;
+  const d = masterState.drivers.find(x => x.id === id); if (!d) return;
   openModal(`
     <h2>Edit Driver</h2>
     <label>Driver ID</label><input type="text" id="f-id" value="${d.id}" disabled />
@@ -126,7 +108,6 @@ window.editDriver = (id) => {
       <button class="btn" onclick="submitDriver()">Update</button>
     </div>`);
 };
-
 window.submitDriver = async () => {
   const id = document.getElementById('f-id').value.trim();
   const name = document.getElementById('f-name').value.trim();
@@ -138,14 +119,13 @@ window.submitDriver = async () => {
   });
   closeModal(); loadState();
 };
-
 window.removeDriver = async (id) => {
   if (!confirm(`Delete driver ${id}?`)) return;
   await fetch(`/api/drivers/${id}`, { method: 'DELETE' });
   loadState();
 };
 
-// ---------- BUSES CRUD ----------
+// ---------- BUS CRUD ----------
 window.addBus = () => openModal(`
   <h2>Add Bus</h2>
   <label>Bus ID</label><input type="text" id="f-id" placeholder="BUS-03" />
@@ -157,8 +137,7 @@ window.addBus = () => openModal(`
   </div>`);
 
 window.editBus = (id) => {
-  const b = masterState.buses.find(x => x.id === id);
-  if (!b) return;
+  const b = masterState.buses.find(x => x.id === id); if (!b) return;
   openModal(`
     <h2>Edit Bus</h2>
     <label>Bus ID</label><input type="text" id="f-id" value="${b.id}" disabled />
@@ -169,7 +148,6 @@ window.editBus = (id) => {
       <button class="btn" onclick="submitBus()">Update</button>
     </div>`);
 };
-
 window.submitBus = async () => {
   const id = document.getElementById('f-id').value.trim();
   const name = document.getElementById('f-name').value.trim();
@@ -181,14 +159,13 @@ window.submitBus = async () => {
   });
   closeModal(); loadState();
 };
-
 window.removeBus = async (id) => {
   if (!confirm(`Delete bus ${id}?`)) return;
   await fetch(`/api/buses/${id}`, { method: 'DELETE' });
   loadState();
 };
 
-// ---------- STUDENTS CRUD ----------
+// ---------- STUDENT CRUD ----------
 window.addStudent = () => openModal(`
   <h2>Add Student</h2>
   <label>Student ID</label><input type="text" id="f-id" placeholder="STU-003" />
@@ -204,8 +181,7 @@ window.addStudent = () => openModal(`
   </div>`);
 
 window.editStudent = (id) => {
-  const s = masterState.students.find(x => x.id === id);
-  if (!s) return;
+  const s = masterState.students.find(x => x.id === id); if (!s) return;
   openModal(`
     <h2>Edit Student</h2>
     <label>Student ID</label><input type="text" id="f-id" value="${s.id}" disabled />
@@ -220,7 +196,6 @@ window.editStudent = (id) => {
       <button class="btn" onclick="submitStudent()">Update</button>
     </div>`);
 };
-
 window.submitStudent = async () => {
   const id = document.getElementById('f-id').value.trim();
   const name = document.getElementById('f-name').value.trim();
@@ -233,14 +208,13 @@ window.submitStudent = async () => {
   });
   closeModal(); loadState();
 };
-
 window.removeStudent = async (id) => {
   if (!confirm(`Delete student ${id}?`)) return;
   await fetch(`/api/students/${id}`, { method: 'DELETE' });
   loadState();
 };
 
-// ---------- STOPS ----------
+// ---------- STOPS + DRAG-REORDER ----------
 function populateBusSelects() {
   const opts = masterState.buses.map(b => `<option value="${b.id}">${b.id} – ${b.name}</option>`).join('');
   const s1 = document.getElementById('stops-bus-select');
@@ -255,18 +229,59 @@ async function renderStops(busId) {
   const r = await fetch(`/api/stops/${encodeURIComponent(busId)}`);
   const stops = await r.json();
   const el = document.getElementById('stops-list');
-  el.innerHTML = stops.length
-    ? stops.map(s => `
-        <div class="list-item">
-          <div>
-            <div class="name">${s.name}</div>
-            <div class="meta">${Number(s.lat).toFixed(4)}, ${Number(s.lng).toFixed(4)}</div>
-          </div>
-          <button class="del-btn" onclick="removeStop(${s.id},'${busId}')">✕</button>
-        </div>`).join('')
-    : '<p style="color:#94a3b8;font-size:.8rem">No stops yet.</p>';
+
+  // Clear previous stop markers
+  stopMarkers.forEach(m => map.removeLayer(m));
+  stopMarkers.clear();
+
+  if (!stops.length) {
+    el.innerHTML = '<p style="color:#94a3b8;font-size:.8rem">No stops yet.</p>';
+    return;
+  }
+
+  el.innerHTML = stops.map((s, idx) => `
+    <div class="list-item" draggable="true" data-stop-id="${s.id}"
+         ondragstart="dragStart(event, ${s.id})"
+         ondragover="event.preventDefault()"
+         ondrop="dropStop(event, ${s.id}, '${busId}')">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span style="color:#94a3b8;cursor:grab;">☰</span>
+        <div>
+          <div class="name">${idx + 1}. ${s.name}</div>
+          <div class="meta">${Number(s.lat).toFixed(4)}, ${Number(s.lng).toFixed(4)}</div>
+        </div>
+      </div>
+      <button class="del-btn" onclick="removeStop(${s.id},'${busId}')">✕</button>
+    </div>`).join('');
+
+  stops.forEach((s, idx) => {
+    const m = L.circleMarker([s.lat, s.lng], { radius: 7, color: '#f59e0b', fillOpacity: 1 })
+      .addTo(map).bindPopup(`${idx + 1}. ${s.name}`);
+    stopMarkers.set(s.id, m);
+  });
 }
 window.renderStops = renderStops;
+
+let dragStopId = null;
+window.dragStart = (e, id) => { dragStopId = id; };
+window.dropStop = async (e, targetId, busId) => {
+  e.preventDefault();
+  if (dragStopId === null || dragStopId === targetId) return;
+  const items = [...document.querySelectorAll('#stops-list .list-item')];
+  const currentOrder = items.map(el => Number(el.dataset.stopId));
+  const fromIdx = currentOrder.indexOf(dragStopId);
+  const toIdx   = currentOrder.indexOf(targetId);
+  if (fromIdx < 0 || toIdx < 0) return;
+  currentOrder.splice(fromIdx, 1);
+  currentOrder.splice(toIdx, 0, dragStopId);
+  dragStopId = null;
+
+  await fetch('/api/stops/reorder', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ busId, order: currentOrder })
+  });
+  renderStops(busId);
+};
 
 window.addStopPrompt = async () => {
   const busId = document.getElementById('stops-bus-select')?.value;
@@ -274,14 +289,10 @@ window.addStopPrompt = async () => {
   pickedCoords = null;
   openModal(`
     <h2>Add Stop for ${busId}</h2>
-    <label>Stop Name</label>
-    <input type="text" id="s-name" placeholder="e.g. Rizal Park" />
-    <label>Latitude</label>
-    <input type="text" id="s-lat" placeholder="e.g. 17.2810" />
-    <label>Longitude</label>
-    <input type="text" id="s-lng" placeholder="e.g. 78.5010" />
-    <label>Order (1,2,3…)</label>
-    <input type="text" id="s-order" value="1" />
+    <label>Stop Name</label><input type="text" id="s-name" placeholder="e.g. Rizal Park" />
+    <label>Latitude</label><input type="text" id="s-lat" placeholder="e.g. 17.2810" />
+    <label>Longitude</label><input type="text" id="s-lng" placeholder="e.g. 78.5010" />
+    <label>Order (1,2,3…)</label><input type="text" id="s-order" value="1" />
     <button class="btn ghost" style="width:100%;margin-top:10px" onclick="enablePickMode()">📍 Pick on map</button>
     <p id="pick-status" style="font-size:0.75rem;color:#94a3b8;margin-top:6px;">Click map to choose location</p>
     <div class="modal-actions">
@@ -295,7 +306,7 @@ window.enablePickMode = () => {
   document.getElementById('pick-status').textContent = 'Click anywhere on the map…';
 };
 
-map.on('click', (e) => {
+map.on('click', e => {
   if (!pickMode) return;
   pickedCoords = { lat: e.latlng.lat, lng: e.latlng.lng };
   const latEl = document.getElementById('s-lat');
@@ -357,17 +368,13 @@ window.loadHistory = async () => {
   }, 400);
 };
 
-// ---------- LIVE FLEET & STUDENTS ----------
+// ---------- LIVE ----------
 socket.on('fleet-snapshot', buses => buses.forEach(updateBus));
 socket.on('fleet-location', updateBus);
 socket.on('bus-offline', ({ busId }) => {
-  const m = busMarkers.get(busId);
-  if (m) { map.removeLayer(m); busMarkers.delete(busId); }
-  const p = livePaths.get(busId);
-  if (p) { map.removeLayer(p); livePaths.delete(busId); }
-  pathCoords.delete(busId);
-  liveData.delete(busId);
-  renderLive();
+  const m = busMarkers.get(busId); if (m) { map.removeLayer(m); busMarkers.delete(busId); }
+  const p = livePaths.get(busId); if (p) { map.removeLayer(p); livePaths.delete(busId); }
+  pathCoords.delete(busId); liveData.delete(busId); renderLive();
 });
 
 function updateBus(loc) {
@@ -376,13 +383,11 @@ function updateBus(loc) {
   if (!busMarkers.has(loc.busId)) {
     busMarkers.set(loc.busId, L.marker(ll, { icon: makeBusIcon() }).addTo(map).bindPopup(loc.busId));
     map.setView(ll, 15);
-  } else {
-    busMarkers.get(loc.busId).setLatLng(ll);
-  }
+  } else busMarkers.get(loc.busId).setLatLng(ll);
+
   if (!pathCoords.has(loc.busId)) pathCoords.set(loc.busId, []);
   const coords = pathCoords.get(loc.busId);
-  coords.push(ll);
-  if (coords.length > 500) coords.shift();
+  coords.push(ll); if (coords.length > 500) coords.shift();
   if (livePaths.has(loc.busId)) map.removeLayer(livePaths.get(loc.busId));
   livePaths.set(loc.busId, L.polyline(coords, { color: '#22c55e', weight: 3 }).addTo(map));
   renderLive();
@@ -390,15 +395,12 @@ function updateBus(loc) {
 
 socket.on('students-snapshot', students => students.forEach(updateStudent));
 socket.on('student-location-update', updateStudent);
-
 function updateStudent(loc) {
   const ll = [loc.lat, loc.lng];
-  if (studentMarkers.has(loc.studentId)) {
-    studentMarkers.get(loc.studentId).setLatLng(ll);
-  } else {
-    const m = L.marker(ll, {
-      icon: L.divIcon({ html: '🎒', className: '', iconSize: [24, 24] })
-    }).addTo(map).bindPopup(`🎒 ${loc.name || loc.studentId}`);
+  if (studentMarkers.has(loc.studentId)) studentMarkers.get(loc.studentId).setLatLng(ll);
+  else {
+    const m = L.marker(ll, { icon: L.divIcon({ html: '🎒', className: '', iconSize: [24, 24] }) })
+      .addTo(map).bindPopup(`🎒 ${loc.name || loc.studentId}`);
     studentMarkers.set(loc.studentId, m);
   }
 }
@@ -408,10 +410,7 @@ function renderLive() {
   document.getElementById('live-list').innerHTML = list.length
     ? list.map(b => `
         <div class="list-item">
-          <div>
-            <div class="name">🚌 ${b.busId}</div>
-            <div class="meta">${new Date(b.ts).toLocaleTimeString()}</div>
-          </div>
+          <div><div class="name">🚌 ${b.busId}</div><div class="meta">${new Date(b.ts).toLocaleTimeString()}</div></div>
           <div class="meta">${Math.round(b.speed)} km/h</div>
         </div>`).join('')
     : '<p style="color:#94a3b8;font-size:.8rem">No live vehicles.</p>';

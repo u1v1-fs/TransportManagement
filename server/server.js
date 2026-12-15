@@ -73,35 +73,33 @@ async function seedDefaults() {
     console.log('✅ Seeded default demo data');
   }
 
-  // Seed default stops for BUS-01 if none exist
   const bus1Stops = await getQuery("SELECT COUNT(*) AS c FROM stops WHERE busId='BUS-01'");
   if (bus1Stops.c === 0) {
-    const demoStops = [
+    const demo = [
       { name: 'School Gate',   lat: 17.2778, lng: 78.4962, sortOrder: 1 },
       { name: 'Rizal Park',    lat: 17.2810, lng: 78.5010, sortOrder: 2 },
       { name: 'Quiapo Church', lat: 17.2855, lng: 78.5075, sortOrder: 3 },
       { name: 'City Center',   lat: 17.2900, lng: 78.5120, sortOrder: 4 }
     ];
-    for (const s of demoStops) {
+    for (const s of demo) {
       await runQuery('INSERT INTO stops (busId,name,lat,lng,sortOrder) VALUES (?,?,?,?,?)',
         ['BUS-01', s.name, s.lat, s.lng, s.sortOrder]);
     }
-    console.log('✅ Seeded default stops for BUS-01');
+    console.log('✅ Seeded stops for BUS-01');
   }
 
-  // Seed stops for BUS-02 if none exist
   const bus2Stops = await getQuery("SELECT COUNT(*) AS c FROM stops WHERE busId='BUS-02'");
   if (bus2Stops.c === 0) {
-    const demoStops2 = [
+    const demo2 = [
       { name: 'School Gate', lat: 17.2778, lng: 78.4962, sortOrder: 1 },
       { name: 'East Market', lat: 17.2900, lng: 78.5200, sortOrder: 2 },
       { name: 'Tech Park',   lat: 17.3000, lng: 78.5400, sortOrder: 3 }
     ];
-    for (const s of demoStops2) {
+    for (const s of demo2) {
       await runQuery('INSERT INTO stops (busId,name,lat,lng,sortOrder) VALUES (?,?,?,?,?)',
         ['BUS-02', s.name, s.lat, s.lng, s.sortOrder]);
     }
-    console.log('✅ Seeded default stops for BUS-02');
+    console.log('✅ Seeded stops for BUS-02');
   }
 }
 
@@ -191,11 +189,11 @@ app.post('/api/login', async (req, res) => {
 });
 
 // ============================================================
-// STOPS
+// STOPS + REORDER
 // ============================================================
 app.get('/api/stops/:busId', async (req, res) => {
   try {
-    const rows = await allQuery('SELECT * FROM stops WHERE busId=? ORDER BY sortOrder ASC', [req.params.busId]);
+    const rows = await allQuery('SELECT * FROM stops WHERE busId=? ORDER BY sortOrder ASC, id ASC', [req.params.busId]);
     res.json(rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -215,6 +213,18 @@ app.post('/api/stops', async (req, res) => {
 app.delete('/api/stops/:id', async (req, res) => {
   await runQuery('DELETE FROM stops WHERE id=?', [req.params.id]);
   res.json({ ok: true });
+});
+
+// Bulk reorder stops for a bus: body = { busId, order: [id1, id2, ...] }
+app.post('/api/stops/reorder', async (req, res) => {
+  const { busId, order } = req.body;
+  if (!busId || !Array.isArray(order)) return res.status(400).json({ error: 'busId and order[] required' });
+  try {
+    for (let i = 0; i < order.length; i++) {
+      await runQuery('UPDATE stops SET sortOrder=? WHERE id=? AND busId=?', [i + 1, order[i], busId]);
+    }
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // ============================================================
@@ -238,7 +248,7 @@ app.get('/api/eta/:busId', async (req, res) => {
   const busId = req.params.busId;
   const current = activeBuses.get(busId);
   if (!current) return res.status(404).json({ error: 'bus not live' });
-  const stops = await allQuery('SELECT * FROM stops WHERE busId=? ORDER BY sortOrder ASC', [busId]);
+  const stops = await allQuery('SELECT * FROM stops WHERE busId=? ORDER BY sortOrder ASC, id ASC', [busId]);
   if (!stops.length) return res.json({ etas: [] });
 
   const results = [];
@@ -259,7 +269,7 @@ app.get('/api/eta/:busId', async (req, res) => {
 });
 
 // ============================================================
-// TRIP HISTORY
+// HISTORY
 // ============================================================
 app.get('/api/history/:busId', async (req, res) => {
   const busId = req.params.busId;
@@ -276,11 +286,9 @@ app.get('/api/history/:busId', async (req, res) => {
 // ============================================================
 io.on('connection', socket => {
   const { role, userId, busId } = socket.handshake.query;
-  console.log(`[connect] role=${role} user=${userId || '-'} bus=${busId || '-'}`);
 
   if (role === 'driver' && busId) {
     socket.join(`bus-${busId}`);
-
     socket.on('driver-location', async pkt => {
       const loc = {
         busId, driverId: userId,
@@ -343,6 +351,9 @@ io.on('connection', socket => {
   }
 });
 
+// ============================================================
+// START
+// ============================================================
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, '0.0.0.0', async () => {
   await seedDefaults().catch(err => console.error('Seed error:', err));
