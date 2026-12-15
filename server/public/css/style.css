@@ -57,10 +57,10 @@ body {
 
 .layout {
   display: grid;
-  grid-template-columns: 320px 1fr;
+  grid-template-columns: 340px 1fr;
   flex: 1;
   overflow: hidden;
-  min-height: 0; /* critical for map to show */
+  min-height: 0;
 }
 
 .sidebar {
@@ -69,6 +69,7 @@ body {
   overflow-y: auto;
   border-right: 1px solid #334155;
   min-height: 0;
+  max-height: 100%;
 }
 .sidebar h2{font-size:.85rem;text-transform:uppercase;color:var(--muted);margin-bottom:10px;letter-spacing:.5px}
 
@@ -123,12 +124,13 @@ body {
     grid-template-rows: auto 1fr;
     overflow: hidden;
   }
-  .sidebar {
-    border-right: none;
-    border-bottom: 1px solid #334155;
-    max-height: 42vh;
-    padding: 10px;
-  }
+.sidebar {
+  background: var(--card);
+  padding: 14px;
+  overflow-y: auto;
+  border-right: 1px solid #334155;
+  min-height: 0;
+}
   .sidebar h2 { font-size: 0.75rem; margin-bottom: 6px; }
   .list-item { padding: 8px 10px; font-size: 0.82rem; margin-bottom: 6px; }
   .stat-box { padding: 9px; margin-bottom: 8px; display: inline-block; margin-right: 6px; }
