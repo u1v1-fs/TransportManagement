@@ -5,22 +5,78 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>School Transport System</title>
   <link rel="stylesheet" href="css/style.css" />
+  <style>
+    .login-box {
+      margin: 18px 0 8px;
+      text-align: left;
+    }
+    .login-box label {
+      display: block;
+      font-size: 0.75rem;
+      color: #94a3b8;
+      margin: 10px 0 4px;
+    }
+    .login-box input {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid #475569;
+      background: #0f172a;
+      color: #e2e8f0;
+      font-size: 0.9rem;
+    }
+    .login-box input:focus {
+      outline: none;
+      border-color: #3b82f6;
+    }
+    .login-btn {
+      width: 100%;
+      margin-top: 14px;
+    }
+  </style>
 </head>
 <body class="landing">
   <div class="landing-card">
     <h1>🚌 School Transport System</h1>
-    <p>Choose your portal and login:</p>
-    <div class="portal-grid">
-      <button class="portal-btn dashboard" onclick="go('dashboard')">📊 Dashboard</button>
-      <button class="portal-btn admin"     onclick="go('admin')">⚙️ Admin</button>
-      <button class="portal-btn driver"    onclick="go('driver')">🚐 Driver</button>
-      <button class="portal-btn student"   onclick="go('student')">🎒 Student</button>
+    <p>Enter your credentials to continue:</p>
+
+    <div class="login-box">
+      <label for="username">Username</label>
+      <input type="text" id="username" placeholder="Enter username" autocomplete="off" />
+      <label for="password">Password</label>
+      <input type="password" id="password" placeholder="Enter password" />
+      <button class="btn login-btn" id="login-submit">Continue</button>
     </div>
+
     <div id="quick-login" style="margin-top:16px"></div>
   </div>
 
   <script src="js/auth.js"></script>
   <script>
+    // Encoded name to avoid plain text in HTML source: H a b i b
+    const ADMIN_NAME = String.fromCharCode(72, 97, 98, 105, 98);
+
+    let currentUser = '';
+
+    async function handleLoginSubmit() {
+      const u = document.getElementById('username').value.trim();
+      const p = document.getElementById('password').value;
+      // Password can be anything; no validation required.
+      if (!u) {
+        alert('Please enter a username');
+        return;
+      }
+      currentUser = u;
+      localStorage.setItem('transport_username', u);
+
+      if (u.toLowerCase() === ADMIN_NAME.toLowerCase()) {
+        await go('admin');
+      } else {
+        // show portals (default: Driver)
+        await go('driver');
+      }
+    }
+
     function renderQuickLogin() {
       const container = document.getElementById('quick-login');
       const lastDriver  = getLastId('driver');
@@ -48,10 +104,24 @@
     }
 
     async function go(role) {
-      if (role === 'admin' || role === 'dashboard') {
+      if (role === 'admin') {
+        // Only allow Admin if username is Habib
+        const stored = localStorage.getItem('transport_username') || '';
+        if (stored.toLowerCase() !== ADMIN_NAME.toLowerCase()) {
+          alert('Admin portal is restricted.');
+          return;
+        }
         try {
-          await login(role, role);
-          window.location.href = role + '.html';
+          await login('admin', 'admin');
+          window.location.href = 'admin.html';
+        } catch (e) { alert(e.message); }
+        return;
+      }
+
+      if (role === 'dashboard') {
+        try {
+          await login('dashboard', 'dashboard');
+          window.location.href = 'dashboard.html';
         } catch (e) { alert(e.message); }
         return;
       }
@@ -67,10 +137,18 @@
       } catch (e) { alert(e.message); }
     }
 
+    document.getElementById('login-submit').onclick = handleLoginSubmit;
+
+    // Pre-fill username if previously used
+    const savedUser = localStorage.getItem('transport_username');
+    if (savedUser) {
+      document.getElementById('username').value = savedUser;
+    }
+
     renderQuickLogin();
   </script>
 
-  <!-- Footer script (encoded, no plain name in source) -->
+  <!-- Footer credit (encoded, no plain name in source) -->
   <script>
     (function addFooterCredit() {
       var n = String.fromCharCode(72, 97, 98, 105, 98);
