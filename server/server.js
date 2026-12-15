@@ -17,7 +17,7 @@ const io = new Server(server, {
 app.use(express.json());
 
 // ============================================================
-// SERVE STATIC FRONTEND + EXPORT DOWNLOADS
+// STATIC FRONTEND
 // ============================================================
 const candidates = [
   path.join(__dirname, 'public'),
@@ -36,16 +36,14 @@ if (PUBLIC_DIR) {
 }
 
 // ============================================================
-// SQLITE DATABASE
+// SQLITE
 // ============================================================
 const DB_DIR = path.join(__dirname, 'data');
 if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
 const DB_PATH = path.join(DB_DIR, 'transport.db');
-
 const EXPORT_DIR = path.join(__dirname, 'exports');
 if (!fs.existsSync(EXPORT_DIR)) fs.mkdirSync(EXPORT_DIR, { recursive: true });
 
-// 25% of 25 MB = ~6.25 MB. Override with env var if needed.
 const DB_CAPACITY_MB = Number(process.env.DB_CAPACITY_MB || 25);
 const AUTO_EXPORT_PERCENT = 25;
 
@@ -61,14 +59,20 @@ db.serialize(() => {
   db.run(`CREATE TABLE IF NOT EXISTS trips (id INTEGER PRIMARY KEY AUTOINCREMENT, busId TEXT, driverId TEXT, startedAt INTEGER, endedAt INTEGER)`);
   db.run(`CREATE TABLE IF NOT EXISTS locations (id INTEGER PRIMARY KEY AUTOINCREMENT, busId TEXT, lat REAL, lng REAL, speed REAL, heading REAL, ts INTEGER)`);
   db.run(`CREATE TABLE IF NOT EXISTS stops (id INTEGER PRIMARY KEY AUTOINCREMENT, busId TEXT, name TEXT, lat REAL, lng REAL, sortOrder INTEGER DEFAULT 0)`);
+  db.run(`CREATE TABLE IF NOT EXISTS sos_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    busId TEXT, driverId TEXT, driverName TEXT,
+    lat REAL, lng REAL, message TEXT,
+    ts INTEGER, acknowledged INTEGER DEFAULT 0, acknowledgedAt INTEGER
+  )`);
 });
 
-const runQuery = (sql, params = []) => new Promise((res, rej) =>
-  db.run(sql, params, function (err) { err ? rej(err) : res({ id: this.lastID, changes: this.changes }); }));
-const allQuery = (sql, params = []) => new Promise((res, rej) =>
-  db.all(sql, params, (err, rows) => err ? rej(err) : res(rows)));
-const getQuery = (sql, params = []) => new Promise((res, rej) =>
-  db.get(sql, params, (err, row) => err ? rej(err) : res(row)));
+const runQuery = (sql, p = []) => new Promise((res, rej) =>
+  db.run(sql, p, function (e) { e ? rej(e) : res({ id: this.lastID, changes: this.changes }); }));
+const allQuery = (sql, p = []) => new Promise((res, rej) =>
+  db.all(sql, p, (e, r) => e ? rej(e) : res(r)));
+const getQuery = (sql, p = []) => new Promise((res, rej) =>
+  db.get(sql, p, (e, r) => e ? rej(e) : res(r)));
 
 async function seedDefaults() {
   const c = await getQuery('SELECT COUNT(*) AS c FROM drivers');
@@ -78,32 +82,29 @@ async function seedDefaults() {
     await runQuery('INSERT INTO buses (id,name,driverId) VALUES (?,?,?)', ['BUS-02', 'Bus 02', null]);
     await runQuery('INSERT INTO students (id,name,busId,allowDriverTrack) VALUES (?,?,?,?)', ['STU-001', 'Sara Ahmed', 'BUS-01', 1]);
     await runQuery('INSERT INTO students (id,name,busId,allowDriverTrack) VALUES (?,?,?,?)', ['STU-002', 'Omar Ali', 'BUS-01', 1]);
-    console.log('✅ Seeded default demo data');
   }
-  const bus1Stops = await getQuery("SELECT COUNT(*) AS c FROM stops WHERE busId='BUS-01'");
-  if (bus1Stops.c === 0) {
+  const b1 = await getQuery("SELECT COUNT(*) AS c FROM stops WHERE busId='BUS-01'");
+  if (b1.c === 0) {
     const demo = [
-      { name: 'School Gate',   lat: 17.2778, lng: 78.4962, sortOrder: 1 },
-      { name: 'Rizal Park',    lat: 17.2810, lng: 78.5010, sortOrder: 2 },
+      { name: 'School Gate', lat: 17.2778, lng: 78.4962, sortOrder: 1 },
+      { name: 'Rizal Park', lat: 17.2810, lng: 78.5010, sortOrder: 2 },
       { name: 'Quiapo Church', lat: 17.2855, lng: 78.5075, sortOrder: 3 },
-      { name: 'City Center',   lat: 17.2900, lng: 78.5120, sortOrder: 4 }
+      { name: 'City Center', lat: 17.2900, lng: 78.5120, sortOrder: 4 }
     ];
-    for (const s of demo) {
+    for (const s of demo)
       await runQuery('INSERT INTO stops (busId,name,lat,lng,sortOrder) VALUES (?,?,?,?,?)',
         ['BUS-01', s.name, s.lat, s.lng, s.sortOrder]);
-    }
   }
-  const bus2Stops = await getQuery("SELECT COUNT(*) AS c FROM stops WHERE busId='BUS-02'");
-  if (bus2Stops.c === 0) {
+  const b2 = await getQuery("SELECT COUNT(*) AS c FROM stops WHERE busId='BUS-02'");
+  if (b2.c === 0) {
     const demo2 = [
       { name: 'School Gate', lat: 17.2778, lng: 78.4962, sortOrder: 1 },
       { name: 'East Market', lat: 17.2900, lng: 78.5200, sortOrder: 2 },
-      { name: 'Tech Park',   lat: 17.3000, lng: 78.5400, sortOrder: 3 }
+      { name: 'Tech Park', lat: 17.3000, lng: 78.5400, sortOrder: 3 }
     ];
-    for (const s of demo2) {
+    for (const s of demo2)
       await runQuery('INSERT INTO stops (busId,name,lat,lng,sortOrder) VALUES (?,?,?,?,?)',
         ['BUS-02', s.name, s.lat, s.lng, s.sortOrder]);
-    }
   }
 }
 
@@ -112,24 +113,23 @@ const activeStudents = new Map();
 const lastSave = new Map();
 
 // ============================================================
-// DB SIZE + AUTO EXPORT AT 25% THRESHOLD
+// DB SIZE + AUTO EXPORT
 // ============================================================
-function getDbSizeBytes() {
-  try { return fs.statSync(DB_PATH).size; } catch { return 0; }
-}
+const getDbSizeBytes = () => { try { return fs.statSync(DB_PATH).size; } catch { return 0; } };
 
 async function exportAndCleanup(reason = 'manual') {
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
   const filename = `export-${ts}.json`;
   const filePath = path.join(EXPORT_DIR, filename);
 
-  const [drivers, buses, students, stops, trips, locations] = await Promise.all([
+  const [drivers, buses, students, stops, trips, locations, sos] = await Promise.all([
     allQuery('SELECT * FROM drivers'),
     allQuery('SELECT * FROM buses'),
     allQuery('SELECT * FROM students'),
     allQuery('SELECT * FROM stops'),
     allQuery('SELECT * FROM trips'),
-    allQuery('SELECT * FROM locations')
+    allQuery('SELECT * FROM locations'),
+    allQuery('SELECT * FROM sos_alerts')
   ]);
 
   const payload = {
@@ -138,70 +138,63 @@ async function exportAndCleanup(reason = 'manual') {
     dbSizeBytes: getDbSizeBytes(),
     counts: {
       drivers: drivers.length, buses: buses.length, students: students.length,
-      stops: stops.length, trips: trips.length, locations: locations.length
+      stops: stops.length, trips: trips.length, locations: locations.length, sos: sos.length
     },
-    data: { drivers, buses, students, stops, trips, locations }
+    data: { drivers, buses, students, stops, trips, locations, sos_alerts: sos }
   };
 
   fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf-8');
-  console.log(`📦 Exported ${filename} (${locations.length} locations, ${(fs.statSync(filePath).size / 1024).toFixed(1)} KB)`);
-
-  // Cleanup: keep master data (drivers/buses/students/stops), trim heavy tables
   await runQuery('DELETE FROM locations');
   await runQuery('DELETE FROM trips');
+  await runQuery('DELETE FROM sos_alerts WHERE acknowledged=1');
   await runQuery('VACUUM');
-
   return { filename, path: filePath, counts: payload.counts };
 }
 
 async function checkAutoExport() {
   const size = getDbSizeBytes();
-  const capacity = DB_CAPACITY_MB * 1024 * 1024;
-  const percent = capacity ? (size / capacity) * 100 : 0;
-  if (percent >= AUTO_EXPORT_PERCENT) {
-    console.log(`⚠️ DB reached ${percent.toFixed(1)}% (${(size/1024/1024).toFixed(2)} MB). Auto-exporting…`);
-    try { await exportAndCleanup(`auto-${AUTO_EXPORT_PERCENT}%`); }
-    catch (e) { console.error('Auto export failed:', e); }
+  const cap = DB_CAPACITY_MB * 1024 * 1024;
+  const pct = cap ? (size / cap) * 100 : 0;
+  if (pct >= AUTO_EXPORT_PERCENT) {
+    console.log(`⚠️ DB reached ${pct.toFixed(1)}%. Auto-exporting…`);
+    await exportAndCleanup(`auto-${AUTO_EXPORT_PERCENT}%`).catch(e => console.error(e));
   }
 }
 
 // ============================================================
-// DB INFO + EXPORT API
+// DB INFO + EXPORT
 // ============================================================
 app.get('/api/db/info', async (_req, res) => {
   try {
-    const [drivers, buses, students, stops, trips, locations] = await Promise.all([
+    const [d, b, s, st, tr, lo, so] = await Promise.all([
       getQuery('SELECT COUNT(*) AS c FROM drivers'),
       getQuery('SELECT COUNT(*) AS c FROM buses'),
       getQuery('SELECT COUNT(*) AS c FROM students'),
       getQuery('SELECT COUNT(*) AS c FROM stops'),
       getQuery('SELECT COUNT(*) AS c FROM trips'),
-      getQuery('SELECT COUNT(*) AS c FROM locations')
+      getQuery('SELECT COUNT(*) AS c FROM locations'),
+      getQuery('SELECT COUNT(*) AS c FROM sos_alerts')
     ]);
-
     const size = getDbSizeBytes();
-    const capacity = DB_CAPACITY_MB * 1024 * 1024;
-    const percent = capacity ? (size / capacity) * 100 : 0;
+    const cap = DB_CAPACITY_MB * 1024 * 1024;
+    const pct = cap ? (size / cap) * 100 : 0;
 
     const exports = fs.existsSync(EXPORT_DIR)
-      ? fs.readdirSync(EXPORT_DIR)
-          .filter(f => f.endsWith('.json'))
+      ? fs.readdirSync(EXPORT_DIR).filter(f => f.endsWith('.json'))
           .map(f => {
-            const st = fs.statSync(path.join(EXPORT_DIR, f));
-            return { filename: f, sizeBytes: st.size, modifiedAt: st.mtimeMs };
+            const s = fs.statSync(path.join(EXPORT_DIR, f));
+            return { filename: f, sizeBytes: s.size, modifiedAt: s.mtimeMs };
           })
           .sort((a, b) => b.modifiedAt - a.modifiedAt)
       : [];
 
     res.json({
-      dbPath: DB_PATH,
-      sizeBytes: size,
-      capacityBytes: capacity,
-      percentUsed: Number(percent.toFixed(2)),
+      dbPath: DB_PATH, sizeBytes: size, capacityBytes: cap,
+      percentUsed: Number(pct.toFixed(2)),
       autoExportPercent: AUTO_EXPORT_PERCENT,
       counts: {
-        drivers: drivers.c, buses: buses.c, students: students.c,
-        stops: stops.c, trips: trips.c, locations: locations.c
+        drivers: d.c, buses: b.c, students: s.c, stops: st.c,
+        trips: tr.c, locations: lo.c, sos: so.c
       },
       exports
     });
@@ -210,39 +203,53 @@ app.get('/api/db/info', async (_req, res) => {
 
 app.post('/api/db/export', async (_req, res) => {
   try {
-    const result = await exportAndCleanup('manual');
-    res.json({ ok: true, ...result });
+    const r = await exportAndCleanup('manual');
+    res.json({ ok: true, ...r });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.get('/api/db/exports', (_req, res) => {
-  if (!fs.existsSync(EXPORT_DIR)) return res.json([]);
-  const list = fs.readdirSync(EXPORT_DIR)
-    .filter(f => f.endsWith('.json'))
-    .map(f => {
-      const st = fs.statSync(path.join(EXPORT_DIR, f));
-      return { filename: f, sizeBytes: st.size, modifiedAt: st.mtimeMs };
-    })
-    .sort((a, b) => b.modifiedAt - a.modifiedAt);
-  res.json(list);
-});
-
-// Serve export JSON files for download
 app.use('/exports', express.static(EXPORT_DIR));
 
 // ============================================================
-// REST API (drivers/buses/students)
+// SOS ROUTES (ORDER MATTERS: active BEFORE :id)
+// ============================================================
+app.get('/api/sos/active', async (_req, res) => {
+  try {
+    const rows = await allQuery('SELECT * FROM sos_alerts WHERE acknowledged=0 ORDER BY ts DESC');
+    res.json(rows);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/sos', async (_req, res) => {
+  try {
+    const alerts = await allQuery('SELECT * FROM sos_alerts ORDER BY ts DESC LIMIT 100');
+    res.json(alerts);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/sos/:id/ack', async (req, res) => {
+  try {
+    await runQuery('UPDATE sos_alerts SET acknowledged=1, acknowledgedAt=? WHERE id=?',
+      [Date.now(), req.params.id]);
+    const updated = await getQuery('SELECT * FROM sos_alerts WHERE id=?', [req.params.id]);
+    io.to('admins').emit('sos-acknowledged', updated);
+    io.to('dashboard').emit('sos-acknowledged', updated);
+    io.to(`bus-${updated.busId}`).emit('sos-acknowledged', updated);
+    res.json({ ok: true, alert: updated });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ============================================================
+// MASTER DATA API
 // ============================================================
 app.get('/api/state', async (_req, res) => {
-  try {
-    const drivers = await allQuery('SELECT * FROM drivers');
-    const buses = await allQuery('SELECT * FROM buses');
-    const students = await allQuery('SELECT * FROM students');
-    res.json({
-      drivers, buses,
-      students: students.map(s => ({ ...s, allowDriverTrack: !!s.allowDriverTrack }))
-    });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  const drivers = await allQuery('SELECT * FROM drivers');
+  const buses = await allQuery('SELECT * FROM buses');
+  const students = await allQuery('SELECT * FROM students');
+  res.json({
+    drivers, buses,
+    students: students.map(s => ({ ...s, allowDriverTrack: !!s.allowDriverTrack }))
+  });
 });
 
 app.post('/api/drivers', async (req, res) => {
@@ -315,8 +322,7 @@ app.post('/api/login', async (req, res) => {
 // STOPS
 // ============================================================
 app.get('/api/stops/:busId', async (req, res) => {
-  const rows = await allQuery('SELECT * FROM stops WHERE busId=? ORDER BY sortOrder ASC, id ASC', [req.params.busId]);
-  res.json(rows);
+  res.json(await allQuery('SELECT * FROM stops WHERE busId=? ORDER BY sortOrder ASC, id ASC', [req.params.busId]));
 });
 app.post('/api/stops', async (req, res) => {
   const { busId, name, lat, lng, sortOrder } = req.body;
@@ -332,9 +338,8 @@ app.delete('/api/stops/:id', async (req, res) => {
 app.post('/api/stops/reorder', async (req, res) => {
   const { busId, order } = req.body;
   if (!busId || !Array.isArray(order)) return res.status(400).json({ error: 'busId and order[] required' });
-  for (let i = 0; i < order.length; i++) {
+  for (let i = 0; i < order.length; i++)
     await runQuery('UPDATE stops SET sortOrder=? WHERE id=? AND busId=?', [i + 1, order[i], busId]);
-  }
   res.json({ ok: true });
 });
 
@@ -349,9 +354,8 @@ app.get('/api/route', async (req, res) => {
     const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`);
     const json = await r.json();
     if (!json.routes?.length) return res.status(404).json({ error: 'no route' });
-    const route = json.routes[0];
-    res.json({ distance: route.distance, duration: route.duration, geometry: route.geometry });
-  } catch (e) { res.status(502).json({ error: 'OSRM failed: ' + e.message }); }
+    res.json({ distance: json.routes[0].distance, duration: json.routes[0].duration, geometry: json.routes[0].geometry });
+  } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
 app.get('/api/eta/:busId', async (req, res) => {
@@ -364,25 +368,22 @@ app.get('/api/eta/:busId', async (req, res) => {
   for (const s of stops) {
     try {
       const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${current.lng},${current.lat};${s.lng},${s.lat}?overview=false`);
-      const json = await r.json();
-      const route = json.routes?.[0];
+      const j = await r.json();
+      const rt = j.routes?.[0];
       results.push({ stopId: s.id, name: s.name, lat: s.lat, lng: s.lng,
-        distance_m: route?.distance ?? null, eta_seconds: route?.duration ?? null });
+        distance_m: rt?.distance ?? null, eta_seconds: rt?.duration ?? null });
     } catch {
       results.push({ stopId: s.id, name: s.name, lat: s.lat, lng: s.lng, distance_m: null, eta_seconds: null });
     }
   }
-  res.json({ busId, from: { lat: current.lat, lng: current.lng }, etas: results });
+  res.json({ busId, etas: results });
 });
 
 app.get('/api/history/:busId', async (req, res) => {
-  const busId = req.params.busId;
   const limit = Number(req.query.limit || 1000);
-  const rows = await allQuery(
-    `SELECT lat, lng, speed, heading, ts FROM locations WHERE busId=? ORDER BY ts ASC LIMIT ?`,
-    [busId, limit]
-  );
-  res.json({ busId, count: rows.length, points: rows });
+  const rows = await allQuery('SELECT lat,lng,speed,heading,ts FROM locations WHERE busId=? ORDER BY ts ASC LIMIT ?',
+    [req.params.busId, limit]);
+  res.json({ busId: req.params.busId, count: rows.length, points: rows });
 });
 
 // ============================================================
@@ -411,16 +412,35 @@ io.on('connection', socket => {
           await runQuery('INSERT INTO locations (busId,lat,lng,speed,heading,ts) VALUES (?,?,?,?,?,?)',
             [busId, loc.lat, loc.lng, loc.speed, loc.heading, loc.ts]);
           await checkAutoExport();
-        } catch (e) { console.error('Location save error:', e); }
+        } catch (e) { console.error(e); }
       }
+    });
+
+    socket.on('sos-trigger', async pkt => {
+      const driver = await getQuery('SELECT * FROM drivers WHERE id=?', [userId]);
+      const current = activeBuses.get(busId);
+      const lat = Number(pkt.lat ?? current?.lat ?? 0);
+      const lng = Number(pkt.lng ?? current?.lng ?? 0);
+      const msg = pkt.message || 'Emergency assistance needed!';
+      const ts = Date.now();
+
+      const r = await runQuery(
+        `INSERT INTO sos_alerts (busId,driverId,driverName,lat,lng,message,ts,acknowledged)
+         VALUES (?,?,?,?,?,?,?,0)`,
+        [busId, userId, driver?.name || userId, lat, lng, msg, ts]
+      );
+      const alert = await getQuery('SELECT * FROM sos_alerts WHERE id=?', [r.id]);
+      io.to('admins').emit('sos-alert', alert);
+      io.to('dashboard').emit('sos-alert', alert);
+      io.to(`bus-${busId}`).emit('sos-alert', alert);
+      console.log(`🆘 SOS from ${busId} (${userId}): ${msg}`);
     });
 
     socket.on('request-my-students', async () => {
       const assigned = await allQuery('SELECT * FROM students WHERE busId=? AND allowDriverTrack=1', [busId]);
       socket.emit('my-students', assigned);
-      for (const st of activeStudents.values()) {
+      for (const st of activeStudents.values())
         if (st.busId === busId) socket.emit('student-location-update', st);
-      }
     });
 
     socket.on('disconnect', () => {
@@ -441,7 +461,8 @@ io.on('connection', socket => {
     socket.on('student-location', async pkt => {
       const s = await getQuery('SELECT * FROM students WHERE id=?', [userId]);
       if (!s) return;
-      const loc = { studentId: userId, name: s.name, busId: s.busId, lat: Number(pkt.lat), lng: Number(pkt.lng), ts: Date.now() };
+      const loc = { studentId: userId, name: s.name, busId: s.busId,
+        lat: Number(pkt.lat), lng: Number(pkt.lng), ts: Date.now() };
       activeStudents.set(userId, loc);
       if (s.busId) io.to(`bus-${s.busId}`).emit('student-location-update', loc);
       io.to('admins').emit('student-location-update', loc);
@@ -455,6 +476,10 @@ io.on('connection', socket => {
   if (role === 'admin' || role === 'dashboard') {
     socket.on('request-fleet', () => socket.emit('fleet-snapshot', [...activeBuses.values()]));
     socket.on('request-students', () => socket.emit('students-snapshot', [...activeStudents.values()]));
+    socket.on('request-sos', async () => {
+      const active = await allQuery('SELECT * FROM sos_alerts WHERE acknowledged=0 ORDER BY ts DESC');
+      socket.emit('sos-snapshot', active);
+    });
   }
 });
 
@@ -463,7 +488,7 @@ io.on('connection', socket => {
 // ============================================================
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, '0.0.0.0', async () => {
-  await seedDefaults().catch(err => console.error('Seed error:', err));
+  await seedDefaults().catch(e => console.error(e));
   console.log(`Server running on port ${PORT}`);
   console.log(`DB auto-export threshold: ${AUTO_EXPORT_PERCENT}% of ${DB_CAPACITY_MB} MB`);
 });
