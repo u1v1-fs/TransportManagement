@@ -3,6 +3,7 @@ const http = require('http');
 const path = require('path');
 const fs = require('fs');
 const sqlite3 = require('sqlite3').verbose();
+const webpush = require('web-push');
 const { Server } = require('socket.io');
 
 const app = express();
@@ -46,6 +47,7 @@ if (!fs.existsSync(EXPORT_DIR)) fs.mkdirSync(EXPORT_DIR, { recursive: true });
 
 const DB_CAPACITY_MB = Number(process.env.DB_CAPACITY_MB || 25);
 const AUTO_EXPORT_PERCENT = 25;
+const ARRIVAL_DISTANCE_M = 500; // meters: trigger "arriving" push when closer than this
 
 const db = new sqlite3.Database(DB_PATH, err => {
   if (err) console.error('DB open error:', err);
@@ -65,6 +67,15 @@ db.serialize(() => {
     lat REAL, lng REAL, message TEXT,
     ts INTEGER, acknowledged INTEGER DEFAULT 0, acknowledgedAt INTEGER
   )`);
+  db.run(`CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    studentId TEXT, busId TEXT, endpoint TEXT UNIQUE,
+    p256dh TEXT, auth TEXT, ts INTEGER
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS arrival_notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    studentId TEXT, busId TEXT, stopId INTEGER, stopName TEXT, ts INTEGER
+  )`);
 });
 
 const runQuery = (sql, p = []) => new Promise((res, rej) =>
@@ -74,6 +85,35 @@ const allQuery = (sql, p = []) => new Promise((res, rej) =>
 const getQuery = (sql, p = []) => new Promise((res, rej) =>
   db.get(sql, p, (e, r) => e ? rej(e) : res(r)));
 
+// ============================================================
+// VAPID KEYS (auto-generate & persist)
+// ============================================================
+const VAPID_PATH = path.join(DB_DIR, 'vapid.json');
+let vapidPublicKey = '';
+
+(function initVapid() {
+  try {
+    if (fs.existsSync(VAPID_PATH)) {
+      const saved = JSON.parse(fs.readFileSync(VAPID_PATH, 'utf-8'));
+      vapidPublicKey = saved.publicKey;
+      webpush.setVapidDetails(saved.subject, saved.publicKey, saved.privateKey);
+      console.log('✅ Loaded saved VAPID keys');
+    } else {
+      const keys = webpush.generateVAPIDKeys();
+      const subject = 'mailto:school@example.com';
+      vapidPublicKey = keys.publicKey;
+      fs.writeFileSync(VAPID_PATH, JSON.stringify({
+        subject, publicKey: keys.publicKey, privateKey: keys.privateKey
+      }, null, 2));
+      webpush.setVapidDetails(subject, keys.publicKey, keys.privateKey);
+      console.log('✅ Generated new VAPID keys');
+    }
+  } catch (e) { console.error('VAPID init error:', e); }
+})();
+
+// ============================================================
+// SEED DEFAULTS
+// ============================================================
 async function seedDefaults() {
   const c = await getQuery('SELECT COUNT(*) AS c FROM drivers');
   if (c.c === 0) {
@@ -111,6 +151,7 @@ async function seedDefaults() {
 const activeBuses = new Map();
 const activeStudents = new Map();
 const lastSave = new Map();
+const lastNotified = new Map(); // busId:stopId -> timestamp
 
 // ============================================================
 // DB SIZE + AUTO EXPORT
@@ -122,14 +163,15 @@ async function exportAndCleanup(reason = 'manual') {
   const filename = `export-${ts}.json`;
   const filePath = path.join(EXPORT_DIR, filename);
 
-  const [drivers, buses, students, stops, trips, locations, sos] = await Promise.all([
+  const [drivers, buses, students, stops, trips, locations, sos, subs] = await Promise.all([
     allQuery('SELECT * FROM drivers'),
     allQuery('SELECT * FROM buses'),
     allQuery('SELECT * FROM students'),
     allQuery('SELECT * FROM stops'),
     allQuery('SELECT * FROM trips'),
     allQuery('SELECT * FROM locations'),
-    allQuery('SELECT * FROM sos_alerts')
+    allQuery('SELECT * FROM sos_alerts'),
+    allQuery('SELECT studentId,busId,endpoint,p256dh,auth,ts FROM push_subscriptions')
   ]);
 
   const payload = {
@@ -138,9 +180,10 @@ async function exportAndCleanup(reason = 'manual') {
     dbSizeBytes: getDbSizeBytes(),
     counts: {
       drivers: drivers.length, buses: buses.length, students: students.length,
-      stops: stops.length, trips: trips.length, locations: locations.length, sos: sos.length
+      stops: stops.length, trips: trips.length, locations: locations.length,
+      sos: sos.length, pushSubscriptions: subs.length
     },
-    data: { drivers, buses, students, stops, trips, locations, sos_alerts: sos }
+    data: { drivers, buses, students, stops, trips, locations, sos_alerts: sos, push_subscriptions: subs }
   };
 
   fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf-8');
@@ -162,18 +205,88 @@ async function checkAutoExport() {
 }
 
 // ============================================================
+// PUSH NOTIFICATION HELPERS
+// ============================================================
+function haversineMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const toRad = d => d * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 +
+            Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+async function sendPushToSub(sub, payload) {
+  try {
+    await webpush.sendNotification({
+      endpoint: sub.endpoint,
+      keys: { p256dh: sub.p256dh, auth: sub.auth }
+    }, JSON.stringify(payload));
+    return true;
+  } catch (err) {
+    console.warn('Push failed for', sub.endpoint, err.statusCode);
+    if (err.statusCode === 404 || err.statusCode === 410) {
+      await runQuery('DELETE FROM push_subscriptions WHERE endpoint=?', [sub.endpoint]);
+    }
+    return false;
+  }
+}
+
+async function checkArrivalNotifications(busId, lat, lng) {
+  const stops = await allQuery('SELECT * FROM stops WHERE busId=? ORDER BY sortOrder ASC, id ASC', [busId]);
+  if (!stops.length) return;
+
+  const subs = await allQuery('SELECT * FROM push_subscriptions WHERE busId=?', [busId]);
+  if (!subs.length) return;
+
+  for (const stop of stops) {
+    const dist = haversineMeters(lat, lng, stop.lat, stop.lng);
+    if (dist > ARRIVAL_DISTANCE_M) continue;
+
+    const key = `${busId}:${stop.id}`;
+    const last = lastNotified.get(key) || 0;
+    if (Date.now() - last < 10 * 60 * 1000) continue; // don't spam within 10 minutes
+
+    lastNotified.set(key, Date.now());
+
+    const payload = {
+      title: '🚌 Bus Arriving Soon',
+      body: `${busId} is arriving at ${stop.name} (${Math.round(dist)}m away)`,
+      icon: '/icon-192.png',
+      data: { busId, stopId: stop.id, stopName: stop.name, lat: stop.lat, lng: stop.lng }
+    };
+
+    for (const sub of subs) {
+      await sendPushToSub(sub, payload);
+    }
+
+    for (const s of subs) {
+      await runQuery(
+        'INSERT INTO arrival_notifications (studentId,busId,stopId,stopName,ts) VALUES (?,?,?,?,?)',
+        [s.studentId, busId, stop.id, stop.name, Date.now()]
+      );
+    }
+
+    io.to(`bus-${busId}`).emit('arrival-alert', payload);
+    console.log(`🔔 Arrival push sent: ${busId} near ${stop.name}`);
+  }
+}
+
+// ============================================================
 // DB INFO + EXPORT
 // ============================================================
 app.get('/api/db/info', async (_req, res) => {
   try {
-    const [d, b, s, st, tr, lo, so] = await Promise.all([
+    const [d, b, s, st, tr, lo, so, ps] = await Promise.all([
       getQuery('SELECT COUNT(*) AS c FROM drivers'),
       getQuery('SELECT COUNT(*) AS c FROM buses'),
       getQuery('SELECT COUNT(*) AS c FROM students'),
       getQuery('SELECT COUNT(*) AS c FROM stops'),
       getQuery('SELECT COUNT(*) AS c FROM trips'),
       getQuery('SELECT COUNT(*) AS c FROM locations'),
-      getQuery('SELECT COUNT(*) AS c FROM sos_alerts')
+      getQuery('SELECT COUNT(*) AS c FROM sos_alerts'),
+      getQuery('SELECT COUNT(*) AS c FROM push_subscriptions')
     ]);
     const size = getDbSizeBytes();
     const cap = DB_CAPACITY_MB * 1024 * 1024;
@@ -194,7 +307,7 @@ app.get('/api/db/info', async (_req, res) => {
       autoExportPercent: AUTO_EXPORT_PERCENT,
       counts: {
         drivers: d.c, buses: b.c, students: s.c, stops: st.c,
-        trips: tr.c, locations: lo.c, sos: so.c
+        trips: tr.c, locations: lo.c, sos: so.c, pushSubscriptions: ps.c
       },
       exports
     });
@@ -211,7 +324,60 @@ app.post('/api/db/export', async (_req, res) => {
 app.use('/exports', express.static(EXPORT_DIR));
 
 // ============================================================
-// SOS ROUTES (ORDER MATTERS: active BEFORE :id)
+// PUSH SUBSCRIPTION API
+// ============================================================
+app.get('/api/push/vapid-public-key', (_req, res) => {
+  res.json({ publicKey: vapidPublicKey });
+});
+
+app.post('/api/push/subscribe', async (req, res) => {
+  try {
+    const { studentId, busId, subscription } = req.body;
+    if (!studentId || !busId || !subscription?.endpoint) {
+      return res.status(400).json({ error: 'studentId, busId, subscription required' });
+    }
+    const { endpoint, keys } = subscription;
+    if (!keys?.p256dh || !keys?.auth) {
+      return res.status(400).json({ error: 'subscription keys required' });
+    }
+    await runQuery(
+      `INSERT INTO push_subscriptions (studentId,busId,endpoint,p256dh,auth,ts)
+       VALUES (?,?,?,?,?,?)
+       ON CONFLICT(endpoint) DO UPDATE SET
+         studentId=excluded.studentId, busId=excluded.busId, ts=excluded.ts`,
+      [studentId, busId, endpoint, keys.p256dh, keys.auth, Date.now()]
+    );
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/push/unsubscribe', async (req, res) => {
+  const { endpoint } = req.body || {};
+  if (!endpoint) return res.status(400).json({ error: 'endpoint required' });
+  await runQuery('DELETE FROM push_subscriptions WHERE endpoint=?', [endpoint]);
+  res.json({ ok: true });
+});
+
+app.get('/api/push/test', async (req, res) => {
+  const busId = req.query.busId;
+  const subs = busId
+    ? await allQuery('SELECT * FROM push_subscriptions WHERE busId=?', [busId])
+    : await allQuery('SELECT * FROM push_subscriptions');
+
+  let sent = 0;
+  for (const sub of subs) {
+    const ok = await sendPushToSub(sub, {
+      title: '🔔 Test Notification',
+      body: 'Push notifications are working!',
+      icon: '/icon-192.png'
+    });
+    if (ok) sent++;
+  }
+  res.json({ ok: true, subscriptions: subs.length, sent });
+});
+
+// ============================================================
+// SOS ROUTES
 // ============================================================
 app.get('/api/sos/active', async (_req, res) => {
   try {
@@ -406,6 +572,7 @@ io.on('connection', socket => {
       io.to('admins').emit('fleet-location', loc);
       io.to('dashboard').emit('fleet-location', loc);
 
+      // Save + auto-export check
       if (!lastSave.has(busId) || Date.now() - lastSave.get(busId) > 10000) {
         lastSave.set(busId, Date.now());
         try {
@@ -414,6 +581,9 @@ io.on('connection', socket => {
           await checkAutoExport();
         } catch (e) { console.error(e); }
       }
+
+      // Arrival push notification check
+      checkArrivalNotifications(busId, loc.lat, loc.lng).catch(e => console.error('Arrival check:', e));
     });
 
     socket.on('sos-trigger', async pkt => {
@@ -490,5 +660,5 @@ const PORT = process.env.PORT || 3000;
 server.listen(PORT, '0.0.0.0', async () => {
   await seedDefaults().catch(e => console.error(e));
   console.log(`Server running on port ${PORT}`);
-  console.log(`DB auto-export threshold: ${AUTO_EXPORT_PERCENT}% of ${DB_CAPACITY_MB} MB`);
+  console.log(`DB auto-export: ${AUTO_EXPORT_PERCENT}% of ${DB_CAPACITY_MB} MB`);
 });
