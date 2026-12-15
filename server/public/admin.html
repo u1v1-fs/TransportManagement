@@ -130,6 +130,14 @@
   <script src="js/auth.js"></script>
   <script src="js/socket-client.js"></script>
   <script src="js/admin.js"></script>
-  <script src="js/footer.js"></script>
+  <script>
+    (function addFooterCredit() {
+      var n = String.fromCharCode(72, 97, 98, 105, 98);
+      var f = document.createElement('footer');
+      f.style.cssText = 'text-align:center;padding:12px;font-size:0.8rem;color:#94a3b8;background:#1e293b;border-top:1px solid #334155;width:100%;position:fixed;bottom:0;left:0;z-index:9998;';
+      f.innerHTML = 'Prepared by <strong style="color:#38bdf8;">' + n + '</strong>, Jazak Allahu Khayran';
+      document.body.appendChild(f);
+    })();
+  </script>
 </body>
 </html>
