@@ -16,17 +16,36 @@ const io = new Server(server, {
 app.use(express.json());
 
 // ============================================================
-// SERVE STATIC FRONTEND (works on both localhost and Railway)
+// AUTO-DETECT PUBLIC FOLDER (works on localhost & Railway)
 // ============================================================
-const PUBLIC_DIR = path.join(__dirname, '..', 'public');
-console.log('Serving static from:', PUBLIC_DIR);
-console.log('index.html exists?', fs.existsSync(path.join(PUBLIC_DIR, 'index.html')));
+const candidates = [
+  path.join(__dirname, '..', 'public'),
+  path.join(__dirname, 'public'),
+  path.join(process.cwd(), 'public'),
+  path.join(process.cwd(), '..', 'public'),
+  '/app/public'
+];
 
-app.use(express.static(PUBLIC_DIR));
-app.get('/', (req, res) => {
-  res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
-});
+let PUBLIC_DIR = null;
+for (const dir of candidates) {
+  const idx = path.join(dir, 'index.html');
+  const exists = fs.existsSync(idx);
+  console.log('Checking:', dir, '→ index.html exists?', exists);
+  if (exists) { PUBLIC_DIR = dir; break; }
+}
 
+if (PUBLIC_DIR) {
+  console.log('✅ Serving static from:', PUBLIC_DIR);
+  app.use(express.static(PUBLIC_DIR));
+  app.get('/', (req, res) => {
+    res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+  });
+} else {
+  console.error('❌ Could not find public/index.html anywhere!');
+  app.get('/', (req, res) => {
+    res.status(500).send('Public folder not found. Check server logs.');
+  });
+}
 // ============================================================
 // IN-MEMORY DATABASE
 // ============================================================
