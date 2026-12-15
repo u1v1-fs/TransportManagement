@@ -58,7 +58,7 @@
 
       const lastId = getLastId(role);
       const promptText = `Enter your ${role === 'driver' ? 'Driver ID' : 'Student ID'}:`;
-      const id = prompt(promptText, lastId); // pre-fills last ID
+      const id = prompt(promptText, lastId);
       if (!id) return;
 
       try {

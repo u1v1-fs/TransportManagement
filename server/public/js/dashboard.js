@@ -1,25 +1,22 @@
-﻿const map = L.map('map').setView([14.5995, 120.9842], 13);
+﻿if (!requireAuth('dashboard')) throw new Error('not logged in');
+addLogoutButton();
+
+const map = L.map('map').setView([17.2778, 78.4962], 13);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '© OpenStreetMap contributors'
 }).addTo(map);
 
-const socket    = connectSocket('dashboard');
-const markers   = new Map();
+const socket = connectSocket('dashboard');
+const markers = new Map();
 const fleetData = new Map();
-
-const listEl    = document.getElementById('fleet-list');
-const statOnline = document.getElementById('stat-online');
-const statSpeed  = document.getElementById('stat-speed');
 
 socket.on('connect', () => {
   setConnectionUI(true);
   socket.emit('request-fleet');
 });
-
 socket.on('disconnect', () => setConnectionUI(false));
-socket.on('connect_error', (err) => console.error('Socket connect_error:', err.message));
 
-socket.on('fleet-snapshot', buses => buses.forEach(updateBus));
+socket.on('fleet-snapshot', (buses) => buses.forEach(updateBus));
 socket.on('fleet-location', updateBus);
 
 socket.on('bus-offline', ({ busId }) => {
@@ -37,37 +34,36 @@ function updateBus(loc) {
   if (!markers.has(loc.busId)) {
     markers.set(
       loc.busId,
-      L.marker(ll, { icon: makeBusIcon() }).addTo(map).bindPopup(`<b>${loc.busId}</b>`)
+      L.marker(ll, { icon: makeBusIcon() }).addTo(map).bindPopup(loc.busId)
     );
-    map.fitBounds(L.latLngBounds(ll, ll).pad(0.5));
+    map.setView(ll, 15);
   } else {
     markers.get(loc.busId).setLatLng(ll);
   }
-
   renderFleet();
   updateStats();
 }
 
 function renderFleet() {
   const list = [...fleetData.values()];
-  if (list.length === 0) {
-    listEl.innerHTML = '<p style="color:#94a3b8;font-size:.85rem">No vehicles online yet.</p>';
-    return;
-  }
-  listEl.innerHTML = list.map(b => `
-    <div class="list-item">
-      <div>
-        <div class="name">🚌 ${b.busId}</div>
-        <div class="meta">${new Date(b.ts).toLocaleTimeString()}</div>
-      </div>
-      <div class="meta">${Math.round(b.speed)} km/h</div>
-    </div>
-  `).join('');
+  document.getElementById('fleet-list').innerHTML = list.length
+    ? list.map(b => `
+        <div class="list-item">
+          <div>
+            <div class="name">🚌 ${b.busId}</div>
+            <div class="meta">${new Date(b.ts).toLocaleTimeString()}</div>
+          </div>
+          <div class="meta">${Math.round(b.speed)} km/h</div>
+        </div>
+      `).join('')
+    : '<p style="color:#94a3b8;font-size:.85rem">No vehicles online.</p>';
 }
 
 function updateStats() {
   const list = [...fleetData.values()];
-  statOnline.textContent = list.length;
-  const avg = list.length ? list.reduce((s, b) => s + b.speed, 0) / list.length : 0;
-  statSpeed.textContent = Math.round(avg);
+  document.getElementById('stat-online').textContent = list.length;
+  const avg = list.length
+    ? list.reduce((s, b) => s + b.speed, 0) / list.length
+    : 0;
+  document.getElementById('stat-speed').textContent = Math.round(avg);
 }

@@ -1,6 +1,5 @@
 function saveProfile(profile) {
   localStorage.setItem('transport_profile', JSON.stringify(profile));
-  // Remember last ID used for this role
   if (profile.role && profile.id) {
     localStorage.setItem(`last_id_${profile.role}`, profile.id);
   }

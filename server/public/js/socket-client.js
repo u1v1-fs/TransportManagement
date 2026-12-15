@@ -3,11 +3,6 @@
     ? 'http://localhost:3000'
     : window.location.origin;
 
-if (typeof io === 'undefined') {
-  console.error('❌ Socket.IO client script did not load!');
-  alert('Socket.IO failed to load. Please refresh.');
-}
-
 function connectSocket(role, userId, busId) {
   const params = { role };
   if (userId) params.userId = userId;

@@ -11,22 +11,13 @@
   <div class="app">
     <div class="topbar">
       <h1>📊 Command Dashboard</h1>
-      <span class="badge">
-        <span class="dot" id="conn-dot"></span>
-        <span id="conn-text">Connecting…</span>
-      </span>
+      <span class="badge"><span class="dot" id="conn-dot"></span><span id="conn-text">Connecting…</span></span>
     </div>
     <div class="layout">
       <aside class="sidebar">
         <h2>Fleet Overview</h2>
-        <div class="stat-box">
-          <div class="value" id="stat-online">0</div>
-          <div class="label">Buses online</div>
-        </div>
-        <div class="stat-box">
-          <div class="value" id="stat-speed">0</div>
-          <div class="label">Avg. speed (km/h)</div>
-        </div>
+        <div class="stat-box"><div class="value" id="stat-online">0</div><div class="label">Buses online</div></div>
+        <div class="stat-box"><div class="value" id="stat-speed">0</div><div class="label">Avg. speed (km/h)</div></div>
         <h2 style="margin-top:20px">Live Vehicles</h2>
         <div id="fleet-list"></div>
       </aside>
@@ -35,10 +26,9 @@
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script src="/socket.io/socket.io.js"></script>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <script src="js/auth.js"></script>
   <script src="js/socket-client.js"></script>
   <script src="js/dashboard.js"></script>
-  <!-- <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script> -->
-
 </body>
 </html>

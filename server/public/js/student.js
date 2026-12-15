@@ -45,7 +45,6 @@ socket.on('location-update', (loc) => {
     Math.round(loc.speed) + ' km/h';
 });
 
-// Share student location with driver
 document.getElementById('share-btn').onclick = () => {
   if (!navigator.geolocation) return alert('Geolocation not supported.');
   if (!socket?.connected) return alert('Not connected.');
@@ -65,7 +64,7 @@ document.getElementById('share-btn').onclick = () => {
       });
     },
     (err) => console.error('Student GPS error:', err),
-    { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+    { enableHighAccuracy: false, maximumAge: 10000, timeout: 30000 }
   );
   document.getElementById('share-btn').textContent = '⏹ Stop sharing';
 };

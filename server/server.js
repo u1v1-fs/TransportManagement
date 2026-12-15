@@ -16,11 +16,11 @@ const io = new Server(server, {
 app.use(express.json());
 
 // ============================================================
-// AUTO-DETECT PUBLIC FOLDER (works on localhost & Railway)
+// SERVE STATIC FRONTEND (auto-detect localhost & Railway)
 // ============================================================
 const candidates = [
-  path.join(__dirname, 'public'),
-  path.join(__dirname, '..', 'public'),
+  path.join(__dirname, 'public'),          // /app/public (Railway Root=server)
+  path.join(__dirname, '..', 'public'),    // /app/public fallback
   path.join(process.cwd(), 'public'),
   '/app/public'
 ];
@@ -45,6 +45,7 @@ if (PUBLIC_DIR) {
     res.status(500).send('Public folder not found. Check server logs.');
   });
 }
+
 // ============================================================
 // IN-MEMORY DATABASE
 // ============================================================
@@ -61,7 +62,7 @@ const db = {
     ['BUS-02', { id: 'BUS-02', name: 'Bus 02', driverId: null }]
   ]),
   activeBuses: new Map(),
-  activeStudents: new Map(),
+  activeStudents: new Map()
 };
 
 // ============================================================
@@ -170,7 +171,6 @@ io.on('connection', (socket) => {
         s => s.busId === busId && s.allowDriverTrack
       );
       socket.emit('my-students', assigned);
-
       for (const st of db.activeStudents.values()) {
         if (st.busId === busId) socket.emit('student-location-update', st);
       }

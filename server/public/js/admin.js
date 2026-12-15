@@ -24,9 +24,6 @@ socket.on('connect', () => {
 socket.on('disconnect', () => setConnectionUI(false));
 socket.on('connect_error', (err) => console.error('Socket error:', err.message));
 
-// ============================================================
-// LOAD & RENDER MASTER DATA
-// ============================================================
 async function loadState() {
   const res = await fetch('/api/state');
   masterState = await res.json();
@@ -80,9 +77,6 @@ function renderStudents(students) {
   `).join('');
 }
 
-// ============================================================
-// MODAL HELPERS
-// ============================================================
 function openModal(html) {
   document.getElementById('modal-box').innerHTML = html;
   document.getElementById('modal-backdrop').classList.add('open');
@@ -103,9 +97,6 @@ function driverOptions(selected) {
     .join('');
 }
 
-// ============================================================
-// DRIVER CRUD
-// ============================================================
 window.addDriver = () => {
   openModal(`
     <h2>Add Driver</h2>
@@ -140,7 +131,7 @@ window.editDriver = (id) => {
   `);
 };
 
-window.submitDriver = async (isEdit = false) => {
+window.submitDriver = async () => {
   const id = document.getElementById('f-id').value.trim();
   const name = document.getElementById('f-name').value.trim();
   const busId = document.getElementById('f-bus').value || null;
@@ -160,9 +151,6 @@ window.removeDriver = async (id) => {
   loadState();
 };
 
-// ============================================================
-// BUS CRUD
-// ============================================================
 window.addBus = () => {
   openModal(`
     <h2>Add Bus</h2>
@@ -192,7 +180,7 @@ window.editBus = (id) => {
     <select id="f-driver">${driverOptions(b.driverId || '')}</select>
     <div class="modal-actions">
       <button class="btn ghost" onclick="closeModal()">Cancel</button>
-      <button class="btn" onclick="submitBus(true)">Update</button>
+      <button class="btn" onclick="submitBus()">Update</button>
     </div>
   `);
 };
@@ -217,9 +205,6 @@ window.removeBus = async (id) => {
   loadState();
 };
 
-// ============================================================
-// STUDENT CRUD
-// ============================================================
 window.addStudent = () => {
   openModal(`
     <h2>Add Student</h2>
@@ -257,7 +242,7 @@ window.editStudent = (id) => {
     </div>
     <div class="modal-actions">
       <button class="btn ghost" onclick="closeModal()">Cancel</button>
-      <button class="btn" onclick="submitStudent(true)">Update</button>
+      <button class="btn" onclick="submitStudent()">Update</button>
     </div>
   `);
 };
@@ -283,9 +268,6 @@ window.removeStudent = async (id) => {
   loadState();
 };
 
-// ============================================================
-// LIVE FLEET & STUDENT UPDATES
-// ============================================================
 socket.on('fleet-snapshot', buses => buses.forEach(updateBus));
 socket.on('fleet-location', updateBus);
 

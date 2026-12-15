@@ -42,8 +42,6 @@
     .del-btn:hover { background: #7f1d1d; color: white; }
     .edit-btn { color: #38bdf8; }
     .edit-btn:hover { background: #0c4a6e; color: white; }
-
-    /* Modal */
     .modal-backdrop {
       position: fixed;
       inset: 0;
@@ -62,10 +60,7 @@
       width: 360px;
       max-width: 90vw;
     }
-    .modal h2 {
-      font-size: 1rem;
-      margin-bottom: 14px;
-    }
+    .modal h2 { font-size: 1rem; margin-bottom: 14px; }
     .modal label {
       display: block;
       font-size: 0.75rem;
@@ -73,8 +68,7 @@
       margin-bottom: 4px;
       margin-top: 10px;
     }
-    .modal input[type="text"],
-    .modal select {
+    .modal input[type="text"], .modal select {
       width: 100%;
       padding: 8px 10px;
       border-radius: 6px;
@@ -102,63 +96,39 @@
   <div class="app">
     <div class="topbar">
       <h1>⚙️ Admin Management</h1>
-      <span class="badge">
-        <span class="dot" id="conn-dot"></span>
-        <span id="conn-text">Connecting…</span>
-      </span>
+      <span class="badge"><span class="dot" id="conn-dot"></span><span id="conn-text">Connecting…</span></span>
     </div>
     <div class="layout">
       <aside class="sidebar">
-
-        <!-- DRIVERS -->
         <div class="admin-section">
-          <h3>
-            🚐 Drivers
-            <button class="add-btn" onclick="addDriver()">+ Add</button>
-          </h3>
+          <h3>🚐 Drivers <button class="add-btn" onclick="addDriver()">+ Add</button></h3>
           <div id="drivers-list"></div>
         </div>
-
-        <!-- BUSES -->
         <div class="admin-section">
-          <h3>
-            🚌 Buses
-            <button class="add-btn" onclick="addBus()">+ Add</button>
-          </h3>
+          <h3>🚌 Buses <button class="add-btn" onclick="addBus()">+ Add</button></h3>
           <div id="buses-list"></div>
         </div>
-
-        <!-- STUDENTS -->
         <div class="admin-section">
-          <h3>
-            🎒 Students
-            <button class="add-btn" onclick="addStudent()">+ Add</button>
-          </h3>
+          <h3>🎒 Students <button class="add-btn" onclick="addStudent()">+ Add</button></h3>
           <div id="students-list"></div>
         </div>
-
-        <!-- LIVE -->
         <div class="admin-section">
           <h3>📡 Live Vehicles</h3>
           <div id="live-list"></div>
         </div>
-
       </aside>
       <div class="map-wrap"><div id="map"></div></div>
     </div>
   </div>
 
-  <!-- Edit / Add modal -->
   <div class="modal-backdrop" id="modal-backdrop">
     <div class="modal" id="modal-box"></div>
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script src="/socket.io/socket.io.js"></script>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
   <script src="js/auth.js"></script>
   <script src="js/socket-client.js"></script>
   <script src="js/admin.js"></script>
-  <!-- <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script> -->
-
 </body>
 </html>
