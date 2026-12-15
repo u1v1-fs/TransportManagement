@@ -1,19 +1,18 @@
 ﻿if (!requireAuth('driver')) throw new Error('not logged in');
 addLogoutButton();
 
-const profile = getProfile();
+const profile   = getProfile();
 const DRIVER_ID = profile.id;
 const BUS_ID    = profile.busId || 'BUS-01';
 
 document.getElementById('driver-id').textContent = DRIVER_ID;
-document.getElementById('bus-id').textContent = BUS_ID;
+document.getElementById('bus-id').textContent    = BUS_ID;
 
 const map = L.map('map').setView([17.2778, 78.4962], 15);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '© OpenStreetMap contributors'
 }).addTo(map);
 
-// Add this after the map is initialized
 setTimeout(() => map.invalidateSize(), 300);
 window.addEventListener('resize', () => map.invalidateSize());
 
@@ -27,22 +26,22 @@ function initSocket() {
 
   socket.on('connect', () => {
     setConnectionUI(true);
-    document.getElementById('status-banner').className = 'status-banner on';
+    document.getElementById('status-banner').className   = 'status-banner on';
     document.getElementById('status-banner').textContent = '🟢 Connected — ready';
     document.getElementById('start-btn').disabled = false;
     socket.emit('request-my-students');
   });
 
-  socket.on('connect_error', (err) => {
+  socket.on('connect_error', err => {
     console.error('Socket connect_error:', err.message);
     setConnectionUI(false);
   });
 
   socket.on('disconnect', () => setConnectionUI(false));
 
-  socket.on('my-students', (students) => {
+  socket.on('my-students', students => {
     const listEl = document.getElementById('students-list');
-    if (!students.length) {
+    if (!students || !students.length) {
       listEl.innerHTML = '<p style="color:#94a3b8;font-size:.85rem">No trackable students.</p>';
       return;
     }
@@ -56,7 +55,7 @@ function initSocket() {
     `).join('');
   });
 
-  socket.on('student-location-update', (loc) => {
+  socket.on('student-location-update', loc => {
     const ll = [loc.lat, loc.lng];
     if (studentMarkers.has(loc.studentId)) {
       studentMarkers.get(loc.studentId).setLatLng(ll);
@@ -68,12 +67,20 @@ function initSocket() {
     }
     if (!busMarker) map.setView(ll, 15);
   });
+
+  socket.on('sos-acknowledged', alert => {
+    const statusEl = document.getElementById('sos-status');
+    if (statusEl) {
+      statusEl.textContent = `✅ Admin acknowledged SOS at ${new Date(alert.acknowledgedAt).toLocaleTimeString()}`;
+    }
+    alert(`✅ Admin acknowledged your SOS at ${new Date(alert.acknowledgedAt).toLocaleTimeString()}`);
+  });
 }
 
 function startTrip() {
   if (!socket || !socket.connected) return alert('Not connected yet.');
   document.getElementById('start-btn').disabled = true;
-  document.getElementById('stop-btn').disabled = false;
+  document.getElementById('stop-btn').disabled  = false;
   document.getElementById('status-banner').textContent = '🟢 Trip active — broadcasting GPS';
   beginGPS();
 }
@@ -87,11 +94,11 @@ function beginGPS() {
   }
 
   watchId = navigator.geolocation.watchPosition(
-    (pos) => {
+    pos => {
       const { latitude, longitude, speed, heading } = pos.coords;
       const kmh = speed ? speed * 3.6 : 0;
 
-      document.getElementById('speed').textContent = kmh.toFixed(0) + ' km/h';
+      document.getElementById('speed').textContent    = kmh.toFixed(0) + ' km/h';
       document.getElementById('last-gps').textContent = new Date().toLocaleTimeString();
 
       const ll = [latitude, longitude];
@@ -112,7 +119,7 @@ function beginGPS() {
         });
       }
     },
-    (err) => {
+    err => {
       console.error('GPS error:', err.code, err.message);
       if (err.code === 1) alert('Location permission denied. Allow location in browser.');
       if (err.code === 2) console.warn('Location unavailable — retrying…');
@@ -127,12 +134,58 @@ function stopTrip() {
     navigator.geolocation.clearWatch(watchId);
     watchId = null;
   }
-  document.getElementById('status-banner').className = 'status-banner off';
+  document.getElementById('status-banner').className   = 'status-banner off';
   document.getElementById('status-banner').textContent = '⚪ Trip stopped';
   document.getElementById('start-btn').disabled = false;
-  document.getElementById('stop-btn').disabled = true;
+  document.getElementById('stop-btn').disabled  = true;
+}
+
+function triggerSOS() {
+  if (!socket || !socket.connected) {
+    alert('Not connected to server.');
+    return;
+  }
+
+  const message = prompt('Describe the emergency (optional):', 'Emergency assistance needed!');
+  if (message === null) return;
+
+  const statusEl = document.getElementById('sos-status');
+  if (statusEl) statusEl.textContent = '🚨 Sending SOS…';
+
+  if (navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        socket.emit('sos-trigger', {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          message: message || 'Emergency assistance needed!'
+        });
+        if (statusEl) statusEl.textContent = '🚨 SOS sent — waiting for Admin acknowledgement…';
+        alert('🚨 SOS alert sent to Admin & Dashboard!');
+      },
+      () => {
+        const fallbackLat = busMarker ? busMarker.getLatLng().lat : 0;
+        const fallbackLng = busMarker ? busMarker.getLatLng().lng : 0;
+        socket.emit('sos-trigger', {
+          lat: fallbackLat,
+          lng: fallbackLng,
+          message: message || 'Emergency assistance needed!'
+        });
+        if (statusEl) statusEl.textContent = '🚨 SOS sent (without fresh GPS fix).';
+        alert('🚨 SOS alert sent (GPS unavailable — used last known location).');
+      },
+      { enableHighAccuracy: false, timeout: 10000 }
+    );
+  } else {
+    socket.emit('sos-trigger', { message: message || 'Emergency assistance needed!' });
+    alert('🚨 SOS alert sent.');
+  }
 }
 
 document.getElementById('start-btn').onclick = startTrip;
-document.getElementById('stop-btn').onclick = stopTrip;
+document.getElementById('stop-btn').onclick  = stopTrip;
+
+const sosBtn = document.getElementById('sos-btn');
+if (sosBtn) sosBtn.onclick = triggerSOS;
+
 initSocket();

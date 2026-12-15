@@ -6,6 +6,9 @@
   <title>Admin – School Transport</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="css/style.css" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon-192.png" type="image/png" />
+  <meta name="theme-color" content="#1e293b" />
   <style>
     .admin-section { margin-bottom: 18px; }
     .admin-section h3 {
@@ -98,6 +101,10 @@
       gap: 8px;
       margin-top: 20px;
     }
+    @keyframes flashBanner {
+      from { background: #7f1d1d; }
+      to   { background: #dc2626; }
+    }
   </style>
 </head>
 <body>
@@ -110,9 +117,17 @@
       <span class="badge"><span class="dot" id="conn-dot"></span><span id="conn-text">Connecting…</span></span>
     </div>
 
+    <!-- SOS Banner -->
+    <div id="sos-banner" style="display:none;background:#7f1d1d;color:#fff;padding:12px 16px;
+         border-bottom:2px solid #ef4444;animation:flashBanner 1s infinite alternate;
+         font-weight:700;align-items:center;justify-content:space-between;gap:10px;">
+      <span id="sos-banner-text">🆘 SOS ALERT</span>
+      <button class="btn" style="background:#f59e0b;color:#111;font-weight:800;"
+              onclick="focusSosOnMap()">📍 Locate</button>
+    </div>
+
     <div class="layout">
       <aside class="sidebar">
-
         <div class="admin-section">
           <h3>🚐 Drivers <button class="add-btn" onclick="addDriver()">+ Add</button></h3>
           <div id="drivers-list"></div>
@@ -129,6 +144,11 @@
         </div>
 
         <div class="admin-section">
+          <h3>🆘 SOS Alerts <span id="sos-count" style="color:#f87171;">0</span></h3>
+          <div id="sos-list"><p style="color:#94a3b8;font-size:.8rem">No active SOS.</p></div>
+        </div>
+
+        <div class="admin-section">
           <h3>🚏 Stops <button class="add-btn" onclick="addStopPrompt()">+ Add</button></h3>
           <select id="stops-bus-select" class="select-box" onchange="renderStops(this.value)"></select>
           <div id="stops-list"></div>
@@ -141,21 +161,17 @@
           <button class="btn ghost" style="width:100%;margin-top:6px" onclick="clearHistory()">Clear replay</button>
         </div>
 
-                <div class="admin-section">
+        <div class="admin-section">
           <h3>💾 Database</h3>
-          <div id="db-info" class="stat-box" style="font-size:0.8rem;">
-            Loading DB info…
-          </div>
+          <div id="db-info" class="stat-box" style="font-size:0.8rem;">Loading DB info…</div>
           <button class="btn" style="width:100%;margin-bottom:6px" onclick="manualExport()">📦 Export &amp; Cleanup now</button>
           <div id="db-exports" style="font-size:0.75rem;"></div>
         </div>
-
 
         <div class="admin-section">
           <h3>📡 Live Vehicles</h3>
           <div id="live-list"></div>
         </div>
-
       </aside>
 
       <div class="map-wrap"><div id="map"></div></div>
@@ -171,5 +187,10 @@
   <script src="js/auth.js"></script>
   <script src="js/socket-client.js"></script>
   <script src="js/admin.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js'));
+    }
+  </script>
 </body>
 </html>

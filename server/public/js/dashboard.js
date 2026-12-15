@@ -5,22 +5,23 @@ const map = L.map('map').setView([17.2778, 78.4962], 13);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '© OpenStreetMap contributors'
 }).addTo(map);
-
-// Add this after the map is initialized
 setTimeout(() => map.invalidateSize(), 300);
 window.addEventListener('resize', () => map.invalidateSize());
 
 const socket = connectSocket('dashboard');
 const markers = new Map();
 const fleetData = new Map();
+let dashboardSos = [];
 
 socket.on('connect', () => {
   setConnectionUI(true);
   socket.emit('request-fleet');
+  socket.emit('request-sos');
 });
 socket.on('disconnect', () => setConnectionUI(false));
+socket.on('connect_error', err => console.error('Socket error:', err.message));
 
-socket.on('fleet-snapshot', (buses) => buses.forEach(updateBus));
+socket.on('fleet-snapshot', buses => buses.forEach(updateBus));
 socket.on('fleet-location', updateBus);
 
 socket.on('bus-offline', ({ busId }) => {
@@ -58,16 +59,55 @@ function renderFleet() {
             <div class="meta">${new Date(b.ts).toLocaleTimeString()}</div>
           </div>
           <div class="meta">${Math.round(b.speed)} km/h</div>
-        </div>
-      `).join('')
+        </div>`).join('')
     : '<p style="color:#94a3b8;font-size:.85rem">No vehicles online.</p>';
 }
 
 function updateStats() {
   const list = [...fleetData.values()];
   document.getElementById('stat-online').textContent = list.length;
-  const avg = list.length
-    ? list.reduce((s, b) => s + b.speed, 0) / list.length
-    : 0;
+  const avg = list.length ? list.reduce((s, b) => s + b.speed, 0) / list.length : 0;
   document.getElementById('stat-speed').textContent = Math.round(avg);
 }
+
+// ---------- SOS ----------
+function renderDashSos() {
+  const banner = document.getElementById('sos-banner');
+  const text = document.getElementById('sos-banner-text');
+  const sosBox = document.getElementById('stat-sos');
+  if (sosBox) sosBox.textContent = dashboardSos.length;
+
+  if (!dashboardSos.length) {
+    banner.style.display = 'none';
+    return;
+  }
+  const a = dashboardSos[0];
+  text.textContent = `🆘 SOS from ${a.busId} (${a.driverName || a.driverId}) — ${a.message} — ${new Date(a.ts).toLocaleTimeString()}`;
+  banner.style.display = 'flex';
+}
+
+socket.on('sos-alert', alert => {
+  dashboardSos.unshift(alert);
+  renderDashSos();
+  if ('Notification' in window && Notification.permission === 'granted') {
+    new Notification('🆘 SOS Alert', { body: `${alert.busId}: ${alert.message}` });
+  }
+});
+
+socket.on('sos-snapshot', list => {
+  dashboardSos = list;
+  renderDashSos();
+});
+
+socket.on('sos-acknowledged', a => {
+  dashboardSos = dashboardSos.filter(x => x.id !== a.id);
+  renderDashSos();
+});
+
+fetch('/api/sos/active')
+  .then(r => r.json())
+  .then(list => { dashboardSos = list; renderDashSos(); })
+  .catch(() => {});
+
+// Init stats
+updateStats();

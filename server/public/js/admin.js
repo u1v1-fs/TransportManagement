@@ -18,9 +18,15 @@ const stopMarkers = new Map();
 let masterState = { drivers: [], buses: [], students: [] };
 let replayPolyline = null, replayMarker = null, replayTimer = null;
 let pickMode = false, pickedCoords = null;
+let sosAlerts = [];
 
 const socket = connectSocket('admin');
-socket.on('connect', () => { setConnectionUI(true); socket.emit('request-fleet'); socket.emit('request-students'); });
+socket.on('connect', () => {
+  setConnectionUI(true);
+  socket.emit('request-fleet');
+  socket.emit('request-students');
+  socket.emit('request-sos');
+});
 socket.on('disconnect', () => setConnectionUI(false));
 socket.on('connect_error', err => console.error('Socket error:', err.message));
 
@@ -44,6 +50,7 @@ function renderDrivers(drivers) {
       </div>
     </div>`).join('');
 }
+
 function renderBuses(buses) {
   document.getElementById('buses-list').innerHTML = buses.map(b => `
     <div class="list-item">
@@ -54,6 +61,7 @@ function renderBuses(buses) {
       </div>
     </div>`).join('');
 }
+
 function renderStudents(students) {
   document.getElementById('students-list').innerHTML = students.map(s => `
     <div class="list-item">
@@ -108,6 +116,7 @@ window.editDriver = (id) => {
       <button class="btn" onclick="submitDriver()">Update</button>
     </div>`);
 };
+
 window.submitDriver = async () => {
   const id = document.getElementById('f-id').value.trim();
   const name = document.getElementById('f-name').value.trim();
@@ -119,6 +128,7 @@ window.submitDriver = async () => {
   });
   closeModal(); loadState();
 };
+
 window.removeDriver = async (id) => {
   if (!confirm(`Delete driver ${id}?`)) return;
   await fetch(`/api/drivers/${id}`, { method: 'DELETE' });
@@ -148,6 +158,7 @@ window.editBus = (id) => {
       <button class="btn" onclick="submitBus()">Update</button>
     </div>`);
 };
+
 window.submitBus = async () => {
   const id = document.getElementById('f-id').value.trim();
   const name = document.getElementById('f-name').value.trim();
@@ -159,6 +170,7 @@ window.submitBus = async () => {
   });
   closeModal(); loadState();
 };
+
 window.removeBus = async (id) => {
   if (!confirm(`Delete bus ${id}?`)) return;
   await fetch(`/api/buses/${id}`, { method: 'DELETE' });
@@ -196,6 +208,7 @@ window.editStudent = (id) => {
       <button class="btn" onclick="submitStudent()">Update</button>
     </div>`);
 };
+
 window.submitStudent = async () => {
   const id = document.getElementById('f-id').value.trim();
   const name = document.getElementById('f-name').value.trim();
@@ -208,13 +221,14 @@ window.submitStudent = async () => {
   });
   closeModal(); loadState();
 };
+
 window.removeStudent = async (id) => {
   if (!confirm(`Delete student ${id}?`)) return;
   await fetch(`/api/students/${id}`, { method: 'DELETE' });
   loadState();
 };
 
-// ---------- STOPS + DRAG-REORDER ----------
+// ---------- STOPS ----------
 function populateBusSelects() {
   const opts = masterState.buses.map(b => `<option value="${b.id}">${b.id} – ${b.name}</option>`).join('');
   const s1 = document.getElementById('stops-bus-select');
@@ -230,7 +244,6 @@ async function renderStops(busId) {
   const stops = await r.json();
   const el = document.getElementById('stops-list');
 
-  // Clear previous stop markers
   stopMarkers.forEach(m => map.removeLayer(m));
   stopMarkers.clear();
 
@@ -338,7 +351,7 @@ window.removeStop = async (id, busId) => {
   renderStops(busId);
 };
 
-// ---------- HISTORY REPLAY ----------
+// ---------- HISTORY ----------
 window.clearHistory = () => {
   if (replayTimer) clearInterval(replayTimer);
   if (replayPolyline) map.removeLayer(replayPolyline);
@@ -368,7 +381,127 @@ window.loadHistory = async () => {
   }, 400);
 };
 
-// ---------- LIVE ----------
+// ---------- SOS ALERTS ----------
+async function loadSosAlerts() {
+  try {
+    const r = await fetch('/api/sos/active');
+    sosAlerts = await r.json();
+    renderSosBanner();
+    renderSosList();
+  } catch (e) { console.error(e); }
+}
+
+function renderSosBanner() {
+  const banner = document.getElementById('sos-banner');
+  const text   = document.getElementById('sos-banner-text');
+  if (!sosAlerts.length) { banner.style.display = 'none'; return; }
+  const a = sosAlerts[0];
+  text.textContent = `🆘 SOS from ${a.busId} (${a.driverName || a.driverId}) — ${a.message}`;
+  banner.style.display = 'flex';
+}
+
+function renderSosList() {
+  const el = document.getElementById('sos-list');
+  document.getElementById('sos-count').textContent = sosAlerts.length;
+  if (!sosAlerts.length) {
+    el.innerHTML = '<p style="color:#94a3b8;font-size:.8rem">No active SOS.</p>';
+    return;
+  }
+  el.innerHTML = sosAlerts.map(a => `
+    <div class="list-item" style="border-left:3px solid #ef4444;">
+      <div>
+        <div class="name">🆘 ${a.busId} — ${a.driverName || a.driverId}</div>
+        <div class="meta">${a.message}</div>
+        <div class="meta">${new Date(a.ts).toLocaleTimeString()} · ${Number(a.lat).toFixed(4)}, ${Number(a.lng).toFixed(4)}</div>
+      </div>
+      <div class="item-actions">
+        <button class="edit-btn" onclick="focusSosOnMap(${a.id})">📍</button>
+        <button class="del-btn" onclick="ackSos(${a.id})">✓</button>
+      </div>
+    </div>`).join('');
+}
+
+window.focusSosOnMap = (id) => {
+  const a = (id ? sosAlerts.find(x => x.id === id) : null) || sosAlerts[0];
+  if (!a) return;
+  map.setView([a.lat, a.lng], 16);
+  L.marker([a.lat, a.lng], {
+    icon: L.divIcon({ html: '🆘', className: '', iconSize: [30, 30] })
+  }).addTo(map).bindPopup(`🆘 ${a.busId}: ${a.message}`).openPopup();
+};
+
+window.ackSos = async (id) => {
+  if (!confirm('Acknowledge this SOS alert?')) return;
+  await fetch(`/api/sos/${id}/ack`, { method: 'POST' });
+  loadSosAlerts();
+};
+
+socket.on('sos-alert', alert => {
+  sosAlerts.unshift(alert);
+  renderSosBanner();
+  renderSosList();
+  alert(`🆘 SOS from ${alert.busId} (${alert.driverName || alert.driverId})`);
+});
+socket.on('sos-snapshot', list => {
+  sosAlerts = list;
+  renderSosBanner();
+  renderSosList();
+});
+socket.on('sos-acknowledged', alert => {
+  sosAlerts = sosAlerts.filter(a => a.id !== alert.id);
+  renderSosBanner();
+  renderSosList();
+});
+
+// ---------- DB INFO + EXPORT ----------
+async function refreshDbInfo() {
+  try {
+    const r = await fetch('/api/db/info');
+    const d = await r.json();
+    const kb = (d.sizeBytes / 1024).toFixed(1);
+    const mb = (d.sizeBytes / 1024 / 1024).toFixed(2);
+    const capMb = (d.capacityBytes / 1024 / 1024).toFixed(0);
+
+    document.getElementById('db-info').innerHTML = `
+      <div><strong>DB size:</strong> ${kb} KB (${mb} MB)</div>
+      <div><strong>Capacity:</strong> ${capMb} MB</div>
+      <div><strong>Used:</strong> ${d.percentUsed}% (auto-export at ${d.autoExportPercent}%)</div>
+      <hr style="border-color:#334155;margin:6px 0">
+      <div>🚐 Drivers: ${d.counts.drivers}</div>
+      <div>🚌 Buses: ${d.counts.buses}</div>
+      <div>🎒 Students: ${d.counts.students}</div>
+      <div>🚏 Stops: ${d.counts.stops}</div>
+      <div>🛣 Locations: ${d.counts.locations}</div>
+      <div>🧭 Trips: ${d.counts.trips}</div>
+      <div>🆘 SOS: ${d.counts.sos ?? 0}</div>`;
+
+    const expEl = document.getElementById('db-exports');
+    if (d.exports && d.exports.length) {
+      expEl.innerHTML = '<strong>Exports:</strong><br>' + d.exports.slice(0, 8).map(f => `
+        <div style="display:flex;justify-content:space-between;gap:6px;margin-top:4px;">
+          <a href="/exports/${f.filename}" download
+             style="color:#38bdf8;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+            ⬇ ${f.filename}
+          </a>
+          <span style="color:#94a3b8;">${(f.sizeBytes / 1024).toFixed(1)} KB</span>
+        </div>`).join('');
+    } else {
+      expEl.innerHTML = '<span style="color:#94a3b8;">No exports yet.</span>';
+    }
+  } catch (e) { console.error('DB info error:', e); }
+}
+
+window.manualExport = async () => {
+  if (!confirm('Export all data to JSON and clean up locations/trips from DB?')) return;
+  try {
+    const r = await fetch('/api/db/export', { method: 'POST' });
+    const data = await r.json();
+    alert(`Exported ${data.filename}\nLocations: ${data.counts.locations}, Trips: ${data.counts.trips}, SOS: ${data.counts.sos}`);
+    refreshDbInfo();
+  } catch (e) { alert('Export failed: ' + e.message); }
+};
+
+// ---------- LIVE FLEET ----------
 socket.on('fleet-snapshot', buses => buses.forEach(updateBus));
 socket.on('fleet-location', updateBus);
 socket.on('bus-offline', ({ busId }) => {
@@ -395,6 +528,7 @@ function updateBus(loc) {
 
 socket.on('students-snapshot', students => students.forEach(updateStudent));
 socket.on('student-location-update', updateStudent);
+
 function updateStudent(loc) {
   const ll = [loc.lat, loc.lng];
   if (studentMarkers.has(loc.studentId)) studentMarkers.get(loc.studentId).setLatLng(ll);
@@ -416,59 +550,9 @@ function renderLive() {
     : '<p style="color:#94a3b8;font-size:.8rem">No live vehicles.</p>';
 }
 
-// ============================================================
-// DB INFO + EXPORT
-// ============================================================
-async function refreshDbInfo() {
-  try {
-    const r = await fetch('/api/db/info');
-    const d = await r.json();
-
-    const kb = (d.sizeBytes / 1024).toFixed(1);
-    const mb = (d.sizeBytes / 1024 / 1024).toFixed(2);
-    const capMb = (d.capacityBytes / 1024 / 1024).toFixed(0);
-
-    document.getElementById('db-info').innerHTML = `
-      <div><strong>DB size:</strong> ${kb} KB (${mb} MB)</div>
-      <div><strong>Capacity:</strong> ${capMb} MB</div>
-      <div><strong>Used:</strong> ${d.percentUsed}% (auto-export at ${d.autoExportPercent}%)</div>
-      <hr style="border-color:#334155;margin:6px 0">
-      <div>🚐 Drivers: ${d.counts.drivers}</div>
-      <div>🚌 Buses: ${d.counts.buses}</div>
-      <div>🎒 Students: ${d.counts.students}</div>
-      <div>🚏 Stops: ${d.counts.stops}</div>
-      <div>🛣 Locations: ${d.counts.locations}</div>
-      <div>🧭 Trips: ${d.counts.trips}</div>
-    `;
-
-    const expEl = document.getElementById('db-exports');
-    if (d.exports && d.exports.length) {
-      expEl.innerHTML = '<strong>Exports:</strong><br>' + d.exports.slice(0, 8).map(f => `
-        <div style="display:flex;justify-content:space-between;gap:6px;margin-top:4px;">
-          <a href="/exports/${f.filename}" download
-             style="color:#38bdf8;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-            ⬇ ${f.filename}
-          </a>
-          <span style="color:#94a3b8;">${(f.sizeBytes / 1024).toFixed(1)} KB</span>
-        </div>
-      `).join('');
-    } else {
-      expEl.innerHTML = '<span style="color:#94a3b8;">No exports yet.</span>';
-    }
-  } catch (e) { console.error('DB info error:', e); }
-}
-
-window.manualExport = async () => {
-  if (!confirm('Export all data to JSON and clean up locations/trips from DB?')) return;
-  try {
-    const r = await fetch('/api/db/export', { method: 'POST' });
-    const data = await r.json();
-    alert(`Exported ${data.filename}\nLocations: ${data.counts.locations}, Trips: ${data.counts.trips}`);
-    refreshDbInfo();
-  } catch (e) { alert('Export failed: ' + e.message); }
-};
-
-// Load DB info on start and every 15s
+// ---------- INIT ----------
+loadState();
+loadSosAlerts();
 refreshDbInfo();
 setInterval(refreshDbInfo, 15000);
-loadState();
+setInterval(loadSosAlerts, 30000);
