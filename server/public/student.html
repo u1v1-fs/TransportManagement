@@ -6,33 +6,361 @@
   <title>Student – School Transport</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="css/style.css" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon-192.png" type="image/png" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+
+  <style>
+    /* ================================
+       Student mobile-first layout
+       ================================ */
+    body {
+      background: #0f172a;
+    }
+    .student-app {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* Top bar */
+    .s-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: #1e293b;
+      border-bottom: 1px solid #334155;
+      flex-shrink: 0;
+    }
+    .s-topbar .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 0.95rem;
+    }
+    .s-topbar .brand img {
+      width: 26px; height: 26px;
+      border-radius: 50%;
+      object-fit: cover;
+      box-shadow: 0 0 0 2px rgba(56,189,248,0.35);
+    }
+
+    /* Hero card (bus status) */
+    .s-hero {
+      margin: 10px 12px 0;
+      padding: 14px 16px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+      border: 1px solid #334155;
+      box-shadow: 0 8px 22px rgba(0,0,0,0.35);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-shrink: 0;
+    }
+    .s-hero-icon {
+      font-size: 2.1rem;
+      width: 54px; height: 54px;
+      display: flex; align-items: center; justify-content: center;
+      border-radius: 14px;
+      background: rgba(56,189,248,0.12);
+      border: 1px solid rgba(56,189,248,0.35);
+      flex-shrink: 0;
+    }
+    .s-hero-body { flex: 1; min-width: 0; }
+    .s-hero-title {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: #94a3b8;
+    }
+    .s-hero-bus {
+      font-size: 1.25rem;
+      font-weight: 800;
+      color: #e2e8f0;
+      margin: 2px 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .s-hero-sub {
+      font-size: 0.78rem;
+      color: #94a3b8;
+    }
+    .s-hero-eta {
+      text-align: right;
+      flex-shrink: 0;
+    }
+    .s-hero-eta .eta-val {
+      font-size: 1.5rem;
+      font-weight: 800;
+      color: #22c55e;
+      line-height: 1;
+    }
+    .s-hero-eta .eta-lbl {
+      font-size: 0.68rem;
+      color: #94a3b8;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      margin-top: 4px;
+    }
+
+    /* Tabs */
+    .s-tabs {
+      display: flex;
+      gap: 6px;
+      padding: 10px 12px 0;
+      flex-shrink: 0;
+    }
+    .s-tab {
+      flex: 1;
+      padding: 9px 10px;
+      text-align: center;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: #94a3b8;
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .s-tab.active {
+      color: #fff;
+      background: linear-gradient(135deg, #3b82f6, #6366f1);
+      border-color: transparent;
+      box-shadow: 0 4px 12px rgba(59,130,246,0.35);
+    }
+
+    /* Panels */
+    .s-panel {
+      flex: 1;
+      min-height: 0;
+      display: none;
+      flex-direction: column;
+      padding: 10px 12px 0;
+      overflow-y: auto;
+    }
+    .s-panel.active { display: flex; }
+
+    /* Map panel */
+    .s-panel.map-panel {
+      padding: 0;
+      overflow: hidden;
+      position: relative;
+    }
+    #map {
+      width: 100%;
+      height: 100%;
+      background: #1a2332;
+    }
+
+    /* ETA list */
+    .eta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      margin-bottom: 8px;
+    }
+    .eta-row.home {
+      border-color: #22c55e;
+      background: linear-gradient(135deg, #14532d 0%, #1e293b 100%);
+    }
+    .eta-row .eta-name {
+      font-weight: 700;
+      font-size: 0.92rem;
+      color: #e2e8f0;
+    }
+    .eta-row .eta-dist {
+      font-size: 0.72rem;
+      color: #94a3b8;
+      margin-top: 2px;
+    }
+    .eta-row .eta-time {
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: #38bdf8;
+    }
+    .eta-row.home .eta-time { color: #22c55e; }
+
+    /* Stops list */
+    .stop-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 14px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      margin-bottom: 8px;
+    }
+    .stop-dot {
+      width: 26px; height: 26px;
+      border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 0.75rem;
+      font-weight: 700;
+      background: #334155;
+      color: #e2e8f0;
+      flex-shrink: 0;
+    }
+    .stop-row.home .stop-dot { background: #22c55e; color: #052e16; }
+    .stop-row .stop-name { font-weight: 600; font-size: 0.9rem; }
+    .stop-row .stop-meta { font-size: 0.72rem; color: #94a3b8; }
+
+    /* Bottom actions */
+    .s-actions {
+      display: flex;
+      gap: 8px;
+      padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+      background: #1e293b;
+      border-top: 1px solid #334155;
+      flex-shrink: 0;
+    }
+    .s-action-btn {
+      flex: 1;
+      padding: 12px 10px;
+      border-radius: 12px;
+      border: none;
+      font-weight: 700;
+      font-size: 0.85rem;
+      cursor: pointer;
+      color: #fff;
+      transition: transform 0.12s;
+    }
+    .s-action-btn:active { transform: scale(0.97); }
+    .s-action-btn.share { background: linear-gradient(135deg, #3b82f6, #2563eb); }
+    .s-action-btn.notify { background: linear-gradient(135deg, #6366f1, #8b5cf6); }
+
+    .s-notify-status {
+      font-size: 0.72rem;
+      text-align: center;
+      padding: 4px 12px 0;
+      color: #94a3b8;
+      flex-shrink: 0;
+    }
+
+    /* Compact stat boxes inside ETA panel */
+    .stat-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .stat-mini {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+    .stat-mini .label {
+      font-size: 0.68rem;
+      color: #94a3b8;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .stat-mini .value {
+      font-size: 1.1rem;
+      font-weight: 800;
+      color: #e2e8f0;
+      margin-top: 2px;
+    }
+
+    /* Empty states */
+    .empty-state {
+      padding: 24px 16px;
+      text-align: center;
+      color: #94a3b8;
+      font-size: 0.82rem;
+    }
+
+    @media (max-width: 380px) {
+      .s-hero-eta .eta-val { font-size: 1.25rem; }
+      .s-hero-icon { width: 46px; height: 46px; font-size: 1.8rem; }
+    }
+  </style>
 </head>
 <body>
-  <div class="app">
-    <div class="topbar">
-      <div style="display:flex;align-items:center;gap:10px;">
-        <img src="/icon-192.png" alt="Logo" style="width:28px;height:28px;border-radius:50%;object-fit:cover;" />
-        <h1>🎒 My School Bus</h1>
+  <div class="student-app">
+
+    <!-- Top bar -->
+    <div class="s-topbar">
+      <div class="brand">
+        <img src="/icon-192.png" alt="Logo" />
+        <span>My School Bus</span>
       </div>
       <span class="badge"><span class="dot" id="conn-dot"></span><span id="conn-text">Connecting…</span></span>
     </div>
-    <div class="layout">
-      <aside class="sidebar">
-        <div class="stat-box"><div class="label">Student</div><div class="value" id="student-id" style="font-size:1rem">—</div></div>
-        <div class="stat-box"><div class="label">Vehicle</div><div class="value" id="bus-id" style="font-size:1rem">—</div></div>
-        <div class="stat-box"><div class="label">Status</div><div class="value" id="bus-status" style="font-size:.9rem">Waiting for GPS…</div></div>
-        <div class="stat-box"><div class="label">Speed</div><div class="value" id="speed" style="font-size:.9rem">—</div></div>
 
-        <h2 style="margin-top:14px;">⏱ ETA to Stops</h2>
-        <div id="eta-list"><p style="color:#94a3b8;font-size:.82rem">Waiting for bus &amp; stops…</p></div>
+    <!-- Hero card -->
+    <div class="s-hero">
+      <div class="s-hero-icon">🚌</div>
+      <div class="s-hero-body">
+        <div class="s-hero-title">Vehicle</div>
+        <div class="s-hero-bus" id="bus-id">BUS-01</div>
+        <div class="s-hero-sub" id="bus-status">Waiting for GPS…</div>
+      </div>
+      <div class="s-hero-eta">
+        <div class="eta-val" id="my-stop-eta">—</div>
+        <div class="eta-lbl" id="my-stop-name">My Stop</div>
+      </div>
+    </div>
 
-        <button class="btn" id="share-btn" style="width:100%;margin-top:12px">📍 Share my location with driver</button>
-           <button class="btn" id="notify-btn" style="width:100%;margin-top:10px;background:#6366f1">
-          🔔 Enable arrival alerts
-        </button>
-        <div id="notify-status" style="color:#94a3b8;font-size:.78rem;text-align:center;margin-top:6px;"></div>
-      </aside>
-      <div class="map-wrap"><div id="map"></div></div>
+    <!-- Tabs -->
+    <div class="s-tabs">
+      <button class="s-tab active" data-tab="map" onclick="switchTab('map')">🗺 Map</button>
+      <button class="s-tab" data-tab="eta" onclick="switchTab('eta')">⏱ ETA</button>
+      <button class="s-tab" data-tab="stops" onclick="switchTab('stops')">🚏 Stops</button>
+    </div>
+
+    <!-- Map panel -->
+    <div class="s-panel map-panel active" id="panel-map">
+      <div id="map"></div>
+    </div>
+
+    <!-- ETA panel -->
+    <div class="s-panel" id="panel-eta">
+      <div class="stat-grid">
+        <div class="stat-mini">
+          <div class="label">Student</div>
+          <div class="value" id="student-id" style="font-size:0.95rem">—</div>
+        </div>
+        <div class="stat-mini">
+          <div class="label">Speed</div>
+          <div class="value" id="speed" style="font-size:0.95rem">—</div>
+        </div>
+      </div>
+      <div id="eta-list">
+        <div class="empty-state">Waiting for bus &amp; stops…</div>
+      </div>
+    </div>
+
+    <!-- Stops panel -->
+    <div class="s-panel" id="panel-stops">
+      <div id="stops-list">
+        <div class="empty-state">No stops loaded.</div>
+      </div>
+    </div>
+
+    <!-- Notify status -->
+    <div class="s-notify-status" id="notify-status"></div>
+
+    <!-- Bottom actions -->
+    <div class="s-actions">
+      <button class="s-action-btn share" id="share-btn">📍 Share Location</button>
+      <button class="s-action-btn notify" id="notify-btn">🔔 Alerts</button>
     </div>
   </div>
 
@@ -41,5 +369,20 @@
   <script src="js/auth.js"></script>
   <script src="js/socket-client.js"></script>
   <script src="js/student.js"></script>
+  <script>
+    // Tab switcher
+    function switchTab(tab) {
+      document.querySelectorAll('.s-tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+      document.querySelectorAll('.s-panel').forEach(p => p.classList.remove('active'));
+      document.getElementById('panel-' + tab).classList.add('active');
+      if (tab === 'map' && typeof map !== 'undefined' && map) {
+        setTimeout(() => map.invalidateSize(), 100);
+      }
+    }
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js'));
+    }
+  </script>
 </body>
 </html>
