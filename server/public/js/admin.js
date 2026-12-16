@@ -19,6 +19,7 @@ let masterState = { drivers: [], buses: [], students: [] };
 let replayPolyline = null, replayMarker = null, replayTimer = null;
 let pickMode = false, pickedCoords = null;
 let sosAlerts = [];
+let sysAlerts = [];
 
 const socket = connectSocket('admin');
 socket.on('connect', () => {
@@ -26,6 +27,7 @@ socket.on('connect', () => {
   socket.emit('request-fleet');
   socket.emit('request-students');
   socket.emit('request-sos');
+  socket.emit('request-system-alerts');
 });
 socket.on('disconnect', () => setConnectionUI(false));
 socket.on('connect_error', err => console.error('Socket error:', err.message));
@@ -493,6 +495,155 @@ socket.on('sos-acknowledged', payload => {
   renderSosList();
 });
 
+// ---------- SYSTEM ALERTS (Speeding / Deviation) ----------
+async function loadSysAlerts() {
+  try {
+    const r = await fetch('/api/alerts/active');
+    if (!r.ok) throw new Error('Endpoint not ready: ' + r.status);
+    sysAlerts = await r.json();
+    renderSysBanner();
+    renderSysList();
+  } catch (e) {
+    console.warn('System alerts load skipped:', e.message);
+    sysAlerts = [];
+    renderSysBanner();
+    renderSysList();
+  }
+}
+
+function renderSysBanner() {
+  const banner = document.getElementById('sys-banner');
+  const text   = document.getElementById('sys-banner-text');
+  if (!banner) return;
+  if (!sysAlerts.length) { banner.style.display = 'none'; return; }
+  const a = sysAlerts[0];
+  text.textContent = `⚠️ ${a.type} — ${a.message}`;
+  banner.style.display = 'flex';
+}
+
+function renderSysList() {
+  const el = document.getElementById('sys-list');
+  const countEl = document.getElementById('sys-count');
+  if (!el) return;
+  if (countEl) countEl.textContent = sysAlerts.length;
+
+  if (!sysAlerts.length) {
+    el.innerHTML = '<p style="color:#94a3b8;font-size:.8rem">No active alerts.</p>';
+    return;
+  }
+  el.innerHTML = sysAlerts.map(a => {
+    const color = a.type === 'SPEEDING' ? '#ef4444' : '#f59e0b';
+    const icon  = a.type === 'SPEEDING' ? '⚡' : '🛣';
+    return `
+      <div class="list-item" style="border-left:3px solid ${color};">
+        <div>
+          <div class="name">${icon} ${a.type} — ${a.busId}</div>
+          <div class="meta">${a.message}</div>
+          <div class="meta">${new Date(a.ts).toLocaleTimeString()} · ${Number(a.lat).toFixed(4)}, ${Number(a.lng).toFixed(4)}</div>
+        </div>
+        <div class="item-actions">
+          <button class="edit-btn" onclick="focusSysAlert(${a.id})">📍</button>
+          <button class="del-btn" onclick="ackSysAlert(${a.id})">✓</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+window.focusSysAlert = (id) => {
+  const a = (id ? sysAlerts.find(x => x.id === id) : null) || sysAlerts[0];
+  if (!a) return;
+  map.setView([a.lat, a.lng], 16);
+  L.marker([a.lat, a.lng], {
+    icon: L.divIcon({ html: a.type === 'SPEEDING' ? '⚡' : '🛣', className: '', iconSize: [28, 28] })
+  }).addTo(map).bindPopup(`${a.type}: ${a.message}`).openPopup();
+};
+
+window.ackSysAlert = async (id) => {
+  if (!confirm('Acknowledge this alert?')) return;
+  await fetch(`/api/alerts/${id}/ack`, { method: 'POST' });
+  loadSysAlerts();
+};
+
+socket.on('system-alert', payload => {
+  sysAlerts.unshift(payload);
+  renderSysBanner();
+  renderSysList();
+  window.alert(`⚠️ ${payload.type} — ${payload.busId}: ${payload.message}`);
+});
+
+socket.on('system-alert-snapshot', list => {
+  sysAlerts = list;
+  renderSysBanner();
+  renderSysList();
+});
+
+socket.on('system-alert-acknowledged', payload => {
+  sysAlerts = sysAlerts.filter(a => a.id !== payload.id);
+  renderSysBanner();
+  renderSysList();
+});
+
+// ---------- DAILY REPORTS + CSV ----------
+function getSelectedReportDate() {
+  const el = document.getElementById('report-date');
+  if (el && el.value) return el.value;
+  return new Date().toISOString().slice(0, 10);
+}
+
+window.loadDailyReport = async () => {
+  const date = getSelectedReportDate();
+  const dateEl = document.getElementById('report-date');
+  if (dateEl && !dateEl.value) dateEl.value = date;
+
+  const csvLink = document.getElementById('csv-download-link');
+  if (csvLink) csvLink.href = `/api/reports/daily.csv?date=${encodeURIComponent(date)}`;
+
+  const summaryEl = document.getElementById('report-summary');
+  const tripsEl   = document.getElementById('report-trips');
+  summaryEl.innerHTML = '<p style="color:#94a3b8;">Loading…</p>';
+  tripsEl.innerHTML = '';
+
+  try {
+    const r = await fetch(`/api/reports/daily?date=${encodeURIComponent(date)}`);
+    const data = await r.json();
+
+    if (!data.summary?.length) {
+      summaryEl.innerHTML = `<p style="color:#94a3b8;">No trips on ${date}.</p>`;
+      return;
+    }
+
+    summaryEl.innerHTML = `
+      <div style="color:#94a3b8;margin-bottom:6px;">Report for <strong>${date}</strong></div>
+      ` + data.summary.map(s => `
+        <div class="stat-box" style="padding:10px;margin-bottom:8px;">
+          <div><strong>🚌 ${s.busId}</strong> — ${s.trips} trip(s)</div>
+          <div style="color:#94a3b8;font-size:0.75rem;margin-top:4px;">
+            📏 ${s.distanceKm} km · ⏱ ${s.durationMin} min<br>
+            ⚡ Avg ${s.avgSpeedKmh} km/h · Max ${s.maxSpeedKmh} km/h<br>
+            📍 ${s.points} location points
+          </div>
+        </div>
+      `).join('');
+
+    if (data.trips?.length) {
+      tripsEl.innerHTML = `<div style="color:#94a3b8;margin:6px 0;">Trip details</div>` +
+        data.trips.map(t => `
+          <div class="list-item">
+            <div>
+              <div class="name">#${t.id} · ${t.busId}</div>
+              <div class="meta">
+                ${new Date(t.startedAt).toLocaleTimeString()} → ${t.endedAt ? new Date(t.endedAt).toLocaleTimeString() : 'active'}
+              </div>
+            </div>
+            <div class="meta">${((t.distanceM || 0) / 1000).toFixed(2)} km</div>
+          </div>
+        `).join('');
+    }
+  } catch (e) {
+    summaryEl.innerHTML = `<p style="color:#f87171;">Report failed: ${e.message}</p>`;
+  }
+};
+
 // ---------- DB INFO + EXPORT ----------
 async function refreshDbInfo() {
   try {
@@ -514,6 +665,7 @@ async function refreshDbInfo() {
       <div>🛣 Locations: ${d.counts.locations}</div>
       <div>🧭 Trips: ${d.counts.trips}</div>
       <div>🆘 SOS: ${d.counts.sos ?? 0}</div>
+      <div>⚠️ Alerts: ${d.counts.systemAlerts ?? 0}</div>
       <div>🔔 Push subs: ${d.counts.pushSubscriptions ?? 0}</div>`;
 
     const expEl = document.getElementById('db-exports');
@@ -591,8 +743,16 @@ function renderLive() {
     : '<p style="color:#94a3b8;font-size:.8rem">No live vehicles.</p>';
 }
 
+// ---------- INIT ----------
 loadState();
 loadSosAlerts();
+loadSysAlerts();
 refreshDbInfo();
+(function initReports() {
+  const el = document.getElementById('report-date');
+  if (el && !el.value) el.value = new Date().toISOString().slice(0, 10);
+  loadDailyReport();
+})();
 setInterval(refreshDbInfo, 15000);
 setInterval(loadSosAlerts, 30000);
+setInterval(loadSysAlerts, 30000);

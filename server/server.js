@@ -48,6 +48,10 @@ if (!fs.existsSync(EXPORT_DIR)) fs.mkdirSync(EXPORT_DIR, { recursive: true });
 const DB_CAPACITY_MB = Number(process.env.DB_CAPACITY_MB || 25);
 const AUTO_EXPORT_PERCENT = 25;
 const ARRIVAL_DISTANCE_M = 500;
+const SPEEDING_THRESHOLD_KMH = Number(process.env.SPEED_LIMIT_KMH || 60);
+const DEVIATION_THRESHOLD_M = Number(process.env.DEVIATION_LIMIT_M || 250);
+const SPEEDING_CONSECUTIVE = 3;
+const ALERT_COOLDOWN_MS = 5 * 60 * 1000;
 
 const db = new sqlite3.Database(DB_PATH, err => {
   if (err) console.error('DB open error:', err);
@@ -76,6 +80,13 @@ db.serialize(() => {
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     busId TEXT, driverId TEXT, driverName TEXT,
     lat REAL, lng REAL, message TEXT,
+    ts INTEGER, acknowledged INTEGER DEFAULT 0, acknowledgedAt INTEGER
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS system_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    busId TEXT, driverId TEXT, driverName TEXT,
+    type TEXT, message TEXT,
+    lat REAL, lng REAL, speed REAL,
     ts INTEGER, acknowledged INTEGER DEFAULT 0, acknowledgedAt INTEGER
   )`);
   db.run(`CREATE TABLE IF NOT EXISTS push_subscriptions (
@@ -174,64 +185,17 @@ async function seedDefaults() {
 
 const activeBuses = new Map();
 const activeStudents = new Map();
-const activeTrips = new Map(); // busId -> { tripId, startedAt, speeds, distanceM, maxSpeed, points, lastLat, lastLng }
+const activeTrips = new Map();
 const lastSave = new Map();
 const lastNotified = new Map();
+const speedStreaks = new Map();
+const alertCooldowns = new Map();
 
 // ============================================================
-// DB SIZE + AUTO EXPORT
+// HELPERS
 // ============================================================
 const getDbSizeBytes = () => { try { return fs.statSync(DB_PATH).size; } catch { return 0; } };
 
-async function exportAndCleanup(reason = 'manual') {
-  const ts = new Date().toISOString().replace(/[:.]/g, '-');
-  const filename = `export-${ts}.json`;
-  const filePath = path.join(EXPORT_DIR, filename);
-
-  const [drivers, buses, students, stops, trips, locations, sos, subs] = await Promise.all([
-    allQuery('SELECT * FROM drivers'),
-    allQuery('SELECT * FROM buses'),
-    allQuery('SELECT * FROM students'),
-    allQuery('SELECT * FROM stops'),
-    allQuery('SELECT * FROM trips'),
-    allQuery('SELECT * FROM locations'),
-    allQuery('SELECT * FROM sos_alerts'),
-    allQuery('SELECT studentId,busId,endpoint,p256dh,auth,ts FROM push_subscriptions')
-  ]);
-
-  const payload = {
-    exportedAt: new Date().toISOString(),
-    reason,
-    dbSizeBytes: getDbSizeBytes(),
-    counts: {
-      drivers: drivers.length, buses: buses.length, students: students.length,
-      stops: stops.length, trips: trips.length, locations: locations.length,
-      sos: sos.length, pushSubscriptions: subs.length
-    },
-    data: { drivers, buses, students, stops, trips, locations, sos_alerts: sos, push_subscriptions: subs }
-  };
-
-  fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf-8');
-  await runQuery('DELETE FROM locations');
-  await runQuery('DELETE FROM trips');
-  await runQuery('DELETE FROM sos_alerts WHERE acknowledged=1');
-  await runQuery('VACUUM');
-  return { filename, path: filePath, counts: payload.counts };
-}
-
-async function checkAutoExport() {
-  const size = getDbSizeBytes();
-  const cap = DB_CAPACITY_MB * 1024 * 1024;
-  const pct = cap ? (size / cap) * 100 : 0;
-  if (pct >= AUTO_EXPORT_PERCENT) {
-    console.log(`⚠️ DB reached ${pct.toFixed(1)}%. Auto-exporting…`);
-    await exportAndCleanup(`auto-${AUTO_EXPORT_PERCENT}%`).catch(e => console.error(e));
-  }
-}
-
-// ============================================================
-// PUSH + TRIP HELPERS
-// ============================================================
 function haversineMeters(lat1, lng1, lat2, lng2) {
   const R = 6371000;
   const toRad = d => d * Math.PI / 180;
@@ -261,7 +225,6 @@ async function sendPushToSub(sub, payload) {
 async function checkArrivalNotifications(busId, lat, lng) {
   const stops = await allQuery('SELECT * FROM stops WHERE busId=? ORDER BY sortOrder ASC, id ASC', [busId]);
   if (!stops.length) return;
-
   const subs = await allQuery('SELECT * FROM push_subscriptions WHERE busId=?', [busId]);
   if (!subs.length) return;
 
@@ -293,9 +256,66 @@ async function checkArrivalNotifications(busId, lat, lng) {
   }
 }
 
+async function raiseSystemAlert(busId, driverId, driverName, type, message, lat, lng, speed) {
+  const cooldownKey = `${busId}:${type}`;
+  const last = alertCooldowns.get(cooldownKey) || 0;
+  if (Date.now() - last < ALERT_COOLDOWN_MS) return null;
+  alertCooldowns.set(cooldownKey, Date.now());
+
+  const ts = Date.now();
+  const r = await runQuery(
+    `INSERT INTO system_alerts (busId,driverId,driverName,type,message,lat,lng,speed,ts,acknowledged)
+     VALUES (?,?,?,?,?,?,?,?,?,0)`,
+    [busId, driverId || null, driverName || driverId || '', type, message, lat, lng, speed || 0, ts]
+  );
+  const alert = await getQuery('SELECT * FROM system_alerts WHERE id=?', [r.id]);
+  io.to('admins').emit('system-alert', alert);
+  io.to('dashboard').emit('system-alert', alert);
+  console.log(`⚠️ [${type}] ${busId}: ${message}`);
+  return alert;
+}
+
+async function checkSpeeding(busId, driverId, lat, lng, speedKmh) {
+  if (speedKmh > SPEEDING_THRESHOLD_KMH) {
+    const count = (speedStreaks.get(busId) || 0) + 1;
+    speedStreaks.set(busId, count);
+    if (count >= SPEEDING_CONSECUTIVE) {
+      const driver = await getQuery('SELECT * FROM drivers WHERE id=?', [driverId]);
+      await raiseSystemAlert(
+        busId, driverId, driver?.name || driverId,
+        'SPEEDING',
+        `${busId} exceeding speed limit: ${Math.round(speedKmh)} km/h (limit ${SPEEDING_THRESHOLD_KMH} km/h)`,
+        lat, lng, speedKmh
+      );
+      speedStreaks.set(busId, 0);
+    }
+  } else {
+    speedStreaks.delete(busId);
+  }
+}
+
+async function checkRouteDeviation(busId, driverId, lat, lng, speedKmh) {
+  const stops = await allQuery('SELECT * FROM stops WHERE busId=?', [busId]);
+  if (!stops.length) return;
+
+  let minDist = Infinity;
+  for (const s of stops) {
+    const d = haversineMeters(lat, lng, s.lat, s.lng);
+    if (d < minDist) minDist = d;
+  }
+  if (minDist > DEVIATION_THRESHOLD_M) {
+    const driver = await getQuery('SELECT * FROM drivers WHERE id=?', [driverId]);
+    await raiseSystemAlert(
+      busId, driverId, driver?.name || driverId,
+      'DEVIATION',
+      `${busId} is ${Math.round(minDist)} m away from nearest stop (limit ${DEVIATION_THRESHOLD_M} m)`,
+      lat, lng, speedKmh
+    );
+  }
+}
+
 async function startTrip(busId, driverId) {
   if (activeTrips.has(busId)) return activeTrips.get(busId);
-
   const startedAt = Date.now();
   const r = await runQuery(
     'INSERT INTO trips (busId,driverId,startedAt,endedAt,distanceM,avgSpeed,maxSpeed,points) VALUES (?,?,?,?,0,0,0,0)',
@@ -307,26 +327,74 @@ async function startTrip(busId, driverId) {
     lastLat: null, lastLng: null
   };
   activeTrips.set(busId, trip);
-  console.log(`🚌 Trip #${r.id} started for ${busId} (driver ${driverId || '-'})`);
+  console.log(`🚌 Trip #${r.id} started for ${busId}`);
   return trip;
 }
 
 async function stopTrip(busId) {
   const trip = activeTrips.get(busId);
   if (!trip) return null;
-
   const endedAt = Date.now();
   const avgSpeed = trip.speeds.length
     ? trip.speeds.reduce((a, b) => a + b, 0) / trip.speeds.length
     : 0;
-
   await runQuery(
     'UPDATE trips SET endedAt=?, distanceM=?, avgSpeed=?, maxSpeed=?, points=? WHERE id=?',
     [endedAt, trip.distanceM, avgSpeed, trip.maxSpeed, trip.points, trip.tripId]
   );
   activeTrips.delete(busId);
-  console.log(`🏁 Trip #${trip.tripId} ended for ${busId} — ${(trip.distanceM/1000).toFixed(2)} km, ${trip.points} pts`);
   return { tripId: trip.tripId, busId, endedAt, distanceM: trip.distanceM, avgSpeed, maxSpeed: trip.maxSpeed, points: trip.points };
+}
+
+// ============================================================
+// DB SIZE + AUTO EXPORT
+// ============================================================
+async function exportAndCleanup(reason = 'manual') {
+  const ts = new Date().toISOString().replace(/[:.]/g, '-');
+  const filename = `export-${ts}.json`;
+  const filePath = path.join(EXPORT_DIR, filename);
+
+  const [drivers, buses, students, stops, trips, locations, sos, subs, sysAlerts] = await Promise.all([
+    allQuery('SELECT * FROM drivers'),
+    allQuery('SELECT * FROM buses'),
+    allQuery('SELECT * FROM students'),
+    allQuery('SELECT * FROM stops'),
+    allQuery('SELECT * FROM trips'),
+    allQuery('SELECT * FROM locations'),
+    allQuery('SELECT * FROM sos_alerts'),
+    allQuery('SELECT studentId,busId,endpoint,p256dh,auth,ts FROM push_subscriptions'),
+    allQuery('SELECT * FROM system_alerts')
+  ]);
+
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    reason,
+    dbSizeBytes: getDbSizeBytes(),
+    counts: {
+      drivers: drivers.length, buses: buses.length, students: students.length,
+      stops: stops.length, trips: trips.length, locations: locations.length,
+      sos: sos.length, pushSubscriptions: subs.length, systemAlerts: sysAlerts.length
+    },
+    data: { drivers, buses, students, stops, trips, locations, sos_alerts: sos, push_subscriptions: subs, system_alerts: sysAlerts }
+  };
+
+  fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf-8');
+  await runQuery('DELETE FROM locations');
+  await runQuery('DELETE FROM trips');
+  await runQuery('DELETE FROM sos_alerts WHERE acknowledged=1');
+  await runQuery('DELETE FROM system_alerts WHERE acknowledged=1');
+  await runQuery('VACUUM');
+  return { filename, path: filePath, counts: payload.counts };
+}
+
+async function checkAutoExport() {
+  const size = getDbSizeBytes();
+  const cap = DB_CAPACITY_MB * 1024 * 1024;
+  const pct = cap ? (size / cap) * 100 : 0;
+  if (pct >= AUTO_EXPORT_PERCENT) {
+    console.log(`⚠️ DB reached ${pct.toFixed(1)}%. Auto-exporting…`);
+    await exportAndCleanup(`auto-${AUTO_EXPORT_PERCENT}%`).catch(e => console.error(e));
+  }
 }
 
 // ============================================================
@@ -334,7 +402,7 @@ async function stopTrip(busId) {
 // ============================================================
 app.get('/api/db/info', async (_req, res) => {
   try {
-    const [d, b, s, st, tr, lo, so, ps] = await Promise.all([
+    const [d, b, s, st, tr, lo, so, ps, sa] = await Promise.all([
       getQuery('SELECT COUNT(*) AS c FROM drivers'),
       getQuery('SELECT COUNT(*) AS c FROM buses'),
       getQuery('SELECT COUNT(*) AS c FROM students'),
@@ -342,7 +410,8 @@ app.get('/api/db/info', async (_req, res) => {
       getQuery('SELECT COUNT(*) AS c FROM trips'),
       getQuery('SELECT COUNT(*) AS c FROM locations'),
       getQuery('SELECT COUNT(*) AS c FROM sos_alerts'),
-      getQuery('SELECT COUNT(*) AS c FROM push_subscriptions')
+      getQuery('SELECT COUNT(*) AS c FROM push_subscriptions'),
+      getQuery('SELECT COUNT(*) AS c FROM system_alerts')
     ]);
     const size = getDbSizeBytes();
     const cap = DB_CAPACITY_MB * 1024 * 1024;
@@ -363,7 +432,7 @@ app.get('/api/db/info', async (_req, res) => {
       autoExportPercent: AUTO_EXPORT_PERCENT,
       counts: {
         drivers: d.c, buses: b.c, students: s.c, stops: st.c,
-        trips: tr.c, locations: lo.c, sos: so.c, pushSubscriptions: ps.c
+        trips: tr.c, locations: lo.c, sos: so.c, pushSubscriptions: ps.c, systemAlerts: sa.c
       },
       exports
     });
@@ -462,6 +531,34 @@ app.post('/api/sos/:id/ack', async (req, res) => {
 });
 
 // ============================================================
+// SYSTEM ALERTS (Speeding / Deviation)
+// ============================================================
+app.get('/api/alerts/active', async (_req, res) => {
+  try {
+    const rows = await allQuery('SELECT * FROM system_alerts WHERE acknowledged=0 ORDER BY ts DESC');
+    res.json(rows);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/alerts', async (_req, res) => {
+  try {
+    const rows = await allQuery('SELECT * FROM system_alerts ORDER BY ts DESC LIMIT 200');
+    res.json(rows);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/alerts/:id/ack', async (req, res) => {
+  try {
+    await runQuery('UPDATE system_alerts SET acknowledged=1, acknowledgedAt=? WHERE id=?',
+      [Date.now(), req.params.id]);
+    const updated = await getQuery('SELECT * FROM system_alerts WHERE id=?', [req.params.id]);
+    io.to('admins').emit('system-alert-acknowledged', updated);
+    io.to('dashboard').emit('system-alert-acknowledged', updated);
+    res.json({ ok: true, alert: updated });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ============================================================
 // TRIP REPORTS + CSV
 // ============================================================
 app.get('/api/trips', async (req, res) => {
@@ -532,16 +629,11 @@ app.get('/api/reports/daily.csv', async (req, res) => {
       const distanceKm  = (t.distanceM || 0) / 1000;
       const avgKmh = durationMin > 0 ? (distanceKm / (durationMin / 60)) : 0;
       lines.push([
-        t.id,
-        t.busId,
-        t.driverId || '',
+        t.id, t.busId, t.driverId || '',
         new Date(t.startedAt).toISOString(),
         t.endedAt ? new Date(t.endedAt).toISOString() : '',
-        durationMin.toFixed(1),
-        distanceKm.toFixed(2),
-        avgKmh.toFixed(1),
-        Math.round(t.maxSpeed || 0),
-        t.points || 0
+        durationMin.toFixed(1), distanceKm.toFixed(2), avgKmh.toFixed(1),
+        Math.round(t.maxSpeed || 0), t.points || 0
       ].join(','));
     }
 
@@ -763,6 +855,10 @@ io.on('connection', socket => {
       io.to('admins').emit('fleet-location', loc);
       io.to('dashboard').emit('fleet-location', loc);
 
+      // Speeding + deviation checks
+      checkSpeeding(busId, userId, loc.lat, loc.lng, loc.speed).catch(e => console.error(e));
+      checkRouteDeviation(busId, userId, loc.lat, loc.lng, loc.speed).catch(e => console.error(e));
+
       // Accumulate trip stats
       const trip = activeTrips.get(busId);
       if (trip) {
@@ -853,6 +949,10 @@ io.on('connection', socket => {
       const active = await allQuery('SELECT * FROM sos_alerts WHERE acknowledged=0 ORDER BY ts DESC');
       socket.emit('sos-snapshot', active);
     });
+    socket.on('request-system-alerts', async () => {
+      const active = await allQuery('SELECT * FROM system_alerts WHERE acknowledged=0 ORDER BY ts DESC');
+      socket.emit('system-alert-snapshot', active);
+    });
   }
 });
 
@@ -864,5 +964,5 @@ server.listen(PORT, '0.0.0.0', async () => {
   await seedDefaults().catch(e => console.error(e));
   console.log(`Server running on port ${PORT}`);
   console.log(`DB auto-export: ${AUTO_EXPORT_PERCENT}% of ${DB_CAPACITY_MB} MB`);
-  console.log(`Arrival push distance: ${ARRIVAL_DISTANCE_M}m`);
+  console.log(`Arrival push: ${ARRIVAL_DISTANCE_M}m | Speed limit: ${SPEEDING_THRESHOLD_KMH} km/h | Deviation: ${DEVIATION_THRESHOLD_M}m`);
 });

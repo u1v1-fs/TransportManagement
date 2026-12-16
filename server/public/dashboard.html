@@ -14,6 +14,10 @@
       from { background: #7f1d1d; }
       to   { background: #dc2626; }
     }
+    @keyframes flashAmber {
+      from { background: #78350f; }
+      to   { background: #d97706; }
+    }
   </style>
 </head>
 <body>
@@ -33,6 +37,13 @@
       <span id="sos-banner-text">🆘 SOS ALERT</span>
     </div>
 
+    <!-- System Alerts Banner -->
+    <div id="sys-banner" style="display:none;background:#78350f;color:#fff;padding:10px 16px;
+         border-bottom:2px solid #f59e0b;animation:flashAmber 1.2s infinite alternate;
+         font-weight:700;align-items:center;justify-content:space-between;gap:10px;font-size:0.9rem;">
+      <span id="sys-banner-text">⚠️ ALERT</span>
+    </div>
+
     <div class="layout">
       <aside class="sidebar">
         <h2>Fleet Overview</h2>
@@ -47,6 +58,10 @@
         <div class="stat-box">
           <div class="value" id="stat-sos" style="color:#f87171;">0</div>
           <div class="label">Active SOS alerts</div>
+        </div>
+        <div class="stat-box">
+          <div class="value" id="stat-alerts" style="color:#fbbf24;">0</div>
+          <div class="label">Active system alerts</div>
         </div>
         <h2 style="margin-top:20px">Live Vehicles</h2>
         <div id="fleet-list"></div>

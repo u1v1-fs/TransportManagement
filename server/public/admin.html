@@ -105,6 +105,10 @@
       from { background: #7f1d1d; }
       to   { background: #dc2626; }
     }
+    @keyframes flashAmber {
+      from { background: #78350f; }
+      to   { background: #d97706; }
+    }
   </style>
 </head>
 <body>
@@ -124,6 +128,15 @@
       <span id="sos-banner-text">🆘 SOS ALERT</span>
       <button class="btn" style="background:#f59e0b;color:#111;font-weight:800;"
               onclick="focusSosOnMap()">📍 Locate</button>
+    </div>
+
+    <!-- System Alerts Banner -->
+    <div id="sys-banner" style="display:none;background:#78350f;color:#fff;padding:10px 16px;
+         border-bottom:2px solid #f59e0b;animation:flashAmber 1.2s infinite alternate;
+         font-weight:700;align-items:center;justify-content:space-between;gap:10px;font-size:0.9rem;">
+      <span id="sys-banner-text">⚠️ ALERT</span>
+      <button class="btn" style="background:#fbbf24;color:#111;font-weight:800;font-size:0.75rem"
+              onclick="focusSysAlert()">📍 Locate</button>
     </div>
 
     <div class="layout">
@@ -146,6 +159,11 @@
         <div class="admin-section">
           <h3>🆘 SOS Alerts <span id="sos-count" style="color:#f87171;">0</span></h3>
           <div id="sos-list"><p style="color:#94a3b8;font-size:.8rem">No active SOS.</p></div>
+        </div>
+
+        <div class="admin-section">
+          <h3>⚠️ System Alerts <span id="sys-count" style="color:#fbbf24;">0</span></h3>
+          <div id="sys-list"><p style="color:#94a3b8;font-size:.8rem">No active alerts.</p></div>
         </div>
 
         <div class="admin-section">
