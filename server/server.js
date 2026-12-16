@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const sqlite3 = require('sqlite3').verbose();
 const webpush = require('web-push');
+const TelegramBot = require('node-telegram-bot-api');
 const { Server } = require('socket.io');
 
 const app = express();
@@ -52,6 +53,7 @@ const SPEEDING_THRESHOLD_KMH = Number(process.env.SPEED_LIMIT_KMH || 60);
 const DEVIATION_THRESHOLD_M = Number(process.env.DEVIATION_LIMIT_M || 250);
 const SPEEDING_CONSECUTIVE = 3;
 const ALERT_COOLDOWN_MS = 5 * 60 * 1000;
+const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 
 const db = new sqlite3.Database(DB_PATH, err => {
   if (err) console.error('DB open error:', err);
@@ -97,6 +99,11 @@ db.serialize(() => {
   db.run(`CREATE TABLE IF NOT EXISTS arrival_notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     studentId TEXT, busId TEXT, stopId INTEGER, stopName TEXT, ts INTEGER
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS parent_telegram (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    studentId TEXT, chatId TEXT UNIQUE,
+    parentName TEXT, linkedAt INTEGER
   )`);
 
   // Safe migrations
@@ -145,6 +152,100 @@ let vapidPublicKey = '';
     }
   } catch (e) { console.error('VAPID init error:', e); }
 })();
+
+// ============================================================
+// TELEGRAM BOT
+// ============================================================
+let telegramBot = null;
+if (TELEGRAM_BOT_TOKEN) {
+  telegramBot = new TelegramBot(TELEGRAM_BOT_TOKEN, { polling: true });
+  console.log('✅ Telegram bot polling started');
+
+  telegramBot.onText(/\/start(?:\s+(.+))?/, async (msg, match) => {
+    const chatId = String(msg.chat.id);
+    const studentId = match[1] ? match[1].trim().toUpperCase() : null;
+
+    if (!studentId) {
+      telegramBot.sendMessage(chatId,
+        '👋 Welcome to School Transport Bot!\n\n' +
+        'To link to your child, send:\n' +
+        '`/start STU-001`\n\n' +
+        '(Replace STU-001 with your child\'s Student ID)',
+        { parse_mode: 'Markdown' }
+      );
+      return;
+    }
+
+    const student = await getQuery('SELECT * FROM students WHERE id=?', [studentId]);
+    if (!student) {
+      telegramBot.sendMessage(chatId, `❌ Student ID "${studentId}" not found. Please check and try again.`);
+      return;
+    }
+
+    await runQuery(
+      `INSERT INTO parent_telegram (studentId, chatId, parentName, linkedAt)
+       VALUES (?,?,?,?)
+       ON CONFLICT(chatId) DO UPDATE SET studentId=excluded.studentId, linkedAt=excluded.linkedAt`,
+      [studentId, chatId, msg.from?.first_name || 'Parent', Date.now()]
+    );
+
+    telegramBot.sendMessage(chatId,
+      `✅ Linked successfully!\n\n` +
+      `👦 Student: *${student.name}* (${student.id})\n` +
+      `🚌 Bus: ${student.busId || '—'}\n\n` +
+      `You will now receive *SOS emergency alerts* for this student.`,
+      { parse_mode: 'Markdown' }
+    );
+    console.log(`📱 Parent linked: chat ${chatId} → ${studentId}`);
+  });
+
+  telegramBot.onText(/\/status/, async (msg) => {
+    const chatId = String(msg.chat.id);
+    const link = await getQuery('SELECT * FROM parent_telegram WHERE chatId=?', [chatId]);
+    if (!link) {
+      telegramBot.sendMessage(chatId, 'Not linked. Send `/start STU-001` to link.', { parse_mode: 'Markdown' });
+      return;
+    }
+    const student = await getQuery('SELECT * FROM students WHERE id=?', [link.studentId]);
+    telegramBot.sendMessage(chatId,
+      `📋 *Status*\nStudent: ${student?.name || '—'} (${link.studentId})\nBus: ${student?.busId || '—'}`,
+      { parse_mode: 'Markdown' }
+    );
+  });
+} else {
+  console.warn('⚠️ TELEGRAM_BOT_TOKEN not set — Telegram notifications disabled');
+}
+
+async function notifyParentsSOS(alert) {
+  if (!telegramBot) return;
+  try {
+    const links = await allQuery(
+      'SELECT * FROM parent_telegram WHERE studentId IN (SELECT id FROM students WHERE busId=?)',
+      [alert.busId]
+    );
+    if (!links.length) return;
+
+    const text =
+      `🆘 *SOS EMERGENCY ALERT*\n\n` +
+      `🚌 Bus: *${alert.busId}*\n` +
+      `👨‍✈️ Driver: ${alert.driverName || alert.driverId || 'Unknown'}\n` +
+      `📢 Message: ${alert.message}\n` +
+      `📍 Location: ${Number(alert.lat).toFixed(5)}, ${Number(alert.lng).toFixed(5)}\n` +
+      `🕒 Time: ${new Date(alert.ts).toLocaleString()}\n\n` +
+      `Please contact the school immediately.`;
+
+    for (const link of links) {
+      try {
+        await telegramBot.sendMessage(link.chatId, text, { parse_mode: 'Markdown' });
+        console.log(`📨 Telegram SOS sent to parent chat ${link.chatId} (student ${link.studentId})`);
+      } catch (e) {
+        console.error(`Telegram send failed for ${link.chatId}:`, e.message);
+      }
+    }
+  } catch (e) {
+    console.error('notifyParentsSOS error:', e);
+  }
+}
 
 // ============================================================
 // SEED DEFAULTS
@@ -354,7 +455,7 @@ async function exportAndCleanup(reason = 'manual') {
   const filename = `export-${ts}.json`;
   const filePath = path.join(EXPORT_DIR, filename);
 
-  const [drivers, buses, students, stops, trips, locations, sos, subs, sysAlerts] = await Promise.all([
+  const [drivers, buses, students, stops, trips, locations, sos, subs, sysAlerts, parentTg] = await Promise.all([
     allQuery('SELECT * FROM drivers'),
     allQuery('SELECT * FROM buses'),
     allQuery('SELECT * FROM students'),
@@ -363,7 +464,8 @@ async function exportAndCleanup(reason = 'manual') {
     allQuery('SELECT * FROM locations'),
     allQuery('SELECT * FROM sos_alerts'),
     allQuery('SELECT studentId,busId,endpoint,p256dh,auth,ts FROM push_subscriptions'),
-    allQuery('SELECT * FROM system_alerts')
+    allQuery('SELECT * FROM system_alerts'),
+    allQuery('SELECT * FROM parent_telegram')
   ]);
 
   const payload = {
@@ -373,9 +475,14 @@ async function exportAndCleanup(reason = 'manual') {
     counts: {
       drivers: drivers.length, buses: buses.length, students: students.length,
       stops: stops.length, trips: trips.length, locations: locations.length,
-      sos: sos.length, pushSubscriptions: subs.length, systemAlerts: sysAlerts.length
+      sos: sos.length, pushSubscriptions: subs.length,
+      systemAlerts: sysAlerts.length, parentTelegram: parentTg.length
     },
-    data: { drivers, buses, students, stops, trips, locations, sos_alerts: sos, push_subscriptions: subs, system_alerts: sysAlerts }
+    data: {
+      drivers, buses, students, stops, trips, locations,
+      sos_alerts: sos, push_subscriptions: subs,
+      system_alerts: sysAlerts, parent_telegram: parentTg
+    }
   };
 
   fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf-8');
@@ -402,7 +509,7 @@ async function checkAutoExport() {
 // ============================================================
 app.get('/api/db/info', async (_req, res) => {
   try {
-    const [d, b, s, st, tr, lo, so, ps, sa] = await Promise.all([
+    const [d, b, s, st, tr, lo, so, ps, sa, pt] = await Promise.all([
       getQuery('SELECT COUNT(*) AS c FROM drivers'),
       getQuery('SELECT COUNT(*) AS c FROM buses'),
       getQuery('SELECT COUNT(*) AS c FROM students'),
@@ -411,7 +518,8 @@ app.get('/api/db/info', async (_req, res) => {
       getQuery('SELECT COUNT(*) AS c FROM locations'),
       getQuery('SELECT COUNT(*) AS c FROM sos_alerts'),
       getQuery('SELECT COUNT(*) AS c FROM push_subscriptions'),
-      getQuery('SELECT COUNT(*) AS c FROM system_alerts')
+      getQuery('SELECT COUNT(*) AS c FROM system_alerts'),
+      getQuery('SELECT COUNT(*) AS c FROM parent_telegram')
     ]);
     const size = getDbSizeBytes();
     const cap = DB_CAPACITY_MB * 1024 * 1024;
@@ -432,7 +540,8 @@ app.get('/api/db/info', async (_req, res) => {
       autoExportPercent: AUTO_EXPORT_PERCENT,
       counts: {
         drivers: d.c, buses: b.c, students: s.c, stops: st.c,
-        trips: tr.c, locations: lo.c, sos: so.c, pushSubscriptions: ps.c, systemAlerts: sa.c
+        trips: tr.c, locations: lo.c, sos: so.c, pushSubscriptions: ps.c,
+        systemAlerts: sa.c, parentTelegram: pt.c
       },
       exports
     });
@@ -447,6 +556,23 @@ app.post('/api/db/export', async (_req, res) => {
 });
 
 app.use('/exports', express.static(EXPORT_DIR));
+
+// ============================================================
+// PARENT TELEGRAM API
+// ============================================================
+app.get('/api/parent-telegram', async (_req, res) => {
+  try {
+    const rows = await allQuery('SELECT * FROM parent_telegram ORDER BY linkedAt DESC');
+    res.json(rows);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.delete('/api/parent-telegram/:id', async (req, res) => {
+  try {
+    await runQuery('DELETE FROM parent_telegram WHERE id=?', [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 
 // ============================================================
 // PUSH API
@@ -778,7 +904,6 @@ app.get('/api/route', async (req, res) => {
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
-// ETA to student's own home stop (MUST be before /api/eta/:busId)
 app.get('/api/eta/student/:studentId', async (req, res) => {
   const s = await getQuery('SELECT * FROM students WHERE id=?', [req.params.studentId]);
   if (!s) return res.status(404).json({ error: 'student not found' });
@@ -855,11 +980,9 @@ io.on('connection', socket => {
       io.to('admins').emit('fleet-location', loc);
       io.to('dashboard').emit('fleet-location', loc);
 
-      // Speeding + deviation checks
       checkSpeeding(busId, userId, loc.lat, loc.lng, loc.speed).catch(e => console.error(e));
       checkRouteDeviation(busId, userId, loc.lat, loc.lng, loc.speed).catch(e => console.error(e));
 
-      // Accumulate trip stats
       const trip = activeTrips.get(busId);
       if (trip) {
         trip.speeds.push(loc.speed);
@@ -902,6 +1025,8 @@ io.on('connection', socket => {
       io.to('dashboard').emit('sos-alert', alert);
       io.to(`bus-${busId}`).emit('sos-alert', alert);
       console.log(`🆘 SOS from ${busId} (${userId}): ${msg}`);
+
+      notifyParentsSOS(alert).catch(e => console.error('Parent SOS notify:', e));
     });
 
     socket.on('request-my-students', async () => {

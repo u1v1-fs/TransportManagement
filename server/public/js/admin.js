@@ -495,7 +495,7 @@ socket.on('sos-acknowledged', payload => {
   renderSosList();
 });
 
-// ---------- SYSTEM ALERTS (Speeding / Deviation) ----------
+// ---------- SYSTEM ALERTS ----------
 async function loadSysAlerts() {
   try {
     const r = await fetch('/api/alerts/active');
@@ -583,6 +583,38 @@ socket.on('system-alert-acknowledged', payload => {
   renderSysList();
 });
 
+// ---------- PARENT TELEGRAM LINKS ----------
+async function loadParentTelegram() {
+  try {
+    const r = await fetch('/api/parent-telegram');
+    if (!r.ok) throw new Error('Endpoint not ready: ' + r.status);
+    const links = await r.json();
+    const el = document.getElementById('telegram-list');
+    if (!links.length) {
+      el.innerHTML = '<p style="color:#94a3b8;">No parents linked yet.</p>';
+      return;
+    }
+    el.innerHTML = links.map(l => `
+      <div class="list-item">
+        <div>
+          <div class="name">📱 ${l.parentName || 'Parent'}</div>
+          <div class="meta">Student: ${l.studentId} · Chat: ${l.chatId}</div>
+          <div class="meta">${new Date(l.linkedAt).toLocaleString()}</div>
+        </div>
+        <button class="del-btn" onclick="removeTelegramLink(${l.id})">✕</button>
+      </div>
+    `).join('');
+  } catch (e) {
+    console.warn('Telegram links load skipped:', e.message);
+  }
+}
+
+window.removeTelegramLink = async (id) => {
+  if (!confirm('Remove this parent Telegram link?')) return;
+  await fetch(`/api/parent-telegram/${id}`, { method: 'DELETE' });
+  loadParentTelegram();
+};
+
 // ---------- DAILY REPORTS + CSV ----------
 function getSelectedReportDate() {
   const el = document.getElementById('report-date');
@@ -666,7 +698,8 @@ async function refreshDbInfo() {
       <div>🧭 Trips: ${d.counts.trips}</div>
       <div>🆘 SOS: ${d.counts.sos ?? 0}</div>
       <div>⚠️ Alerts: ${d.counts.systemAlerts ?? 0}</div>
-      <div>🔔 Push subs: ${d.counts.pushSubscriptions ?? 0}</div>`;
+      <div>🔔 Push subs: ${d.counts.pushSubscriptions ?? 0}</div>
+      <div>📱 Telegram links: ${d.counts.parentTelegram ?? 0}</div>`;
 
     const expEl = document.getElementById('db-exports');
     if (d.exports && d.exports.length) {
@@ -747,6 +780,7 @@ function renderLive() {
 loadState();
 loadSosAlerts();
 loadSysAlerts();
+loadParentTelegram();
 refreshDbInfo();
 (function initReports() {
   const el = document.getElementById('report-date');
@@ -756,3 +790,4 @@ refreshDbInfo();
 setInterval(refreshDbInfo, 15000);
 setInterval(loadSosAlerts, 30000);
 setInterval(loadSysAlerts, 30000);
+setInterval(loadParentTelegram, 30000);
