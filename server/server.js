@@ -5,6 +5,7 @@ const fs = require('fs');
 const sqlite3 = require('sqlite3').verbose();
 const webpush = require('web-push');
 const TelegramBot = require('node-telegram-bot-api');
+const axios = require('axios');
 const { Server } = require('socket.io');
 
 const app = express();
@@ -13,10 +14,48 @@ const io = new Server(server, {
   cors: { origin: '*', methods: ['GET', 'POST'] },
   transports: ['polling', 'websocket'],
   trustProxy: true,
-  perMessageDeflate: false
+  perMessageDeflate: false,
+  pingInterval: 25000,
+  pingTimeout: 60000
 });
 
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
+
+// ============================================================
+// CONFIG
+// ============================================================
+const DB_CAPACITY_MB = Number(process.env.DB_CAPACITY_MB || 25);
+const AUTO_EXPORT_PERCENT = 25;
+const ARRIVAL_DISTANCE_M = 500;
+const SPEEDING_THRESHOLD_KMH = Number(process.env.SPEED_LIMIT_KMH || 60);
+const DEVIATION_THRESHOLD_M = Number(process.env.DEVIATION_LIMIT_M || 250);
+const SPEEDING_CONSECUTIVE = 3;
+const ALERT_COOLDOWN_MS = 5 * 60 * 1000;
+
+const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
+
+const WHATSAPP_TOKEN = process.env.WHATSAPP_TOKEN || '';
+const WHATSAPP_PHONE_NUMBER_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || '';
+const WHATSAPP_SOS_TEMPLATE_NAME = process.env.WHATSAPP_SOS_TEMPLATE_NAME || 'sos_emergency_alert';
+const WHATSAPP_TEMPLATE_LANG = process.env.WHATSAPP_TEMPLATE_LANG || 'en_US';
+const WHATSAPP_API_VERSION = 'v21.0';
+const WHATSAPP_ENABLED = !!(WHATSAPP_TOKEN && WHATSAPP_PHONE_NUMBER_ID);
+
+// ============================================================
+// HELPERS
+// ============================================================
+const cleanId = v => String(v || '').trim().toUpperCase().slice(0, 20);
+const safeFloat = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+
+const rateBuckets = new Map();
+function rateLimit(key, maxPerMinute) {
+  const now = Date.now();
+  const bucket = rateBuckets.get(key) || { count: 0, resetAt: now + 60000 };
+  if (now > bucket.resetAt) { bucket.count = 0; bucket.resetAt = now + 60000; }
+  bucket.count++;
+  rateBuckets.set(key, bucket);
+  return bucket.count <= maxPerMinute;
+}
 
 // ============================================================
 // STATIC FRONTEND
@@ -33,7 +72,7 @@ for (const dir of candidates) {
 }
 if (PUBLIC_DIR) {
   console.log('✅ Serving static from:', PUBLIC_DIR);
-  app.use(express.static(PUBLIC_DIR));
+  app.use(express.static(PUBLIC_DIR, { etag: true, maxAge: '1h' }));
   app.get('/', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'index.html')));
 }
 
@@ -45,15 +84,6 @@ if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
 const DB_PATH = path.join(DB_DIR, 'transport.db');
 const EXPORT_DIR = path.join(__dirname, 'exports');
 if (!fs.existsSync(EXPORT_DIR)) fs.mkdirSync(EXPORT_DIR, { recursive: true });
-
-const DB_CAPACITY_MB = Number(process.env.DB_CAPACITY_MB || 25);
-const AUTO_EXPORT_PERCENT = 25;
-const ARRIVAL_DISTANCE_M = 500;
-const SPEEDING_THRESHOLD_KMH = Number(process.env.SPEED_LIMIT_KMH || 60);
-const DEVIATION_THRESHOLD_M = Number(process.env.DEVIATION_LIMIT_M || 250);
-const SPEEDING_CONSECUTIVE = 3;
-const ALERT_COOLDOWN_MS = 5 * 60 * 1000;
-const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 
 const db = new sqlite3.Database(DB_PATH, err => {
   if (err) console.error('DB open error:', err);
@@ -105,18 +135,26 @@ db.serialize(() => {
     studentId TEXT, chatId TEXT UNIQUE,
     parentName TEXT, linkedAt INTEGER
   )`);
+  db.run(`CREATE TABLE IF NOT EXISTS parent_whatsapp (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    studentId TEXT, phoneNumber TEXT UNIQUE,
+    parentName TEXT, linkedAt INTEGER
+  )`);
+
+  // Indexes
+  db.run(`CREATE INDEX IF NOT EXISTS idx_locations_bus_ts ON locations(busId, ts)`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_trips_bus_started ON trips(busId, startedAt)`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_sos_ack ON sos_alerts(acknowledged, ts)`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_sys_ack ON system_alerts(acknowledged, ts)`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_stops_bus ON stops(busId, sortOrder)`);
 
   // Safe migrations
   db.run(`ALTER TABLE students ADD COLUMN stopId INTEGER`, err => {
-    if (err && !String(err.message).includes('duplicate column')) {
-      console.error('ALTER students error:', err.message);
-    }
+    if (err && !String(err.message).includes('duplicate column')) { /* ignore */ }
   });
   ['distanceM REAL DEFAULT 0', 'avgSpeed REAL DEFAULT 0', 'maxSpeed REAL DEFAULT 0', 'points INTEGER DEFAULT 0']
     .forEach(col => {
-      db.run(`ALTER TABLE trips ADD COLUMN ${col}`, err => {
-        if (err && !String(err.message).includes('duplicate column')) { /* ignore */ }
-      });
+      db.run(`ALTER TABLE trips ADD COLUMN ${col}`, err => { /* ignore dup */ });
     });
 });
 
@@ -128,7 +166,7 @@ const getQuery = (sql, p = []) => new Promise((res, rej) =>
   db.get(sql, p, (e, r) => e ? rej(e) : res(r)));
 
 // ============================================================
-// VAPID KEYS
+// VAPID
 // ============================================================
 const VAPID_PATH = path.join(DB_DIR, 'vapid.json');
 let vapidPublicKey = '';
@@ -154,7 +192,7 @@ let vapidPublicKey = '';
 })();
 
 // ============================================================
-// TELEGRAM BOT
+// TELEGRAM
 // ============================================================
 let telegramBot = null;
 if (TELEGRAM_BOT_TOKEN) {
@@ -163,7 +201,7 @@ if (TELEGRAM_BOT_TOKEN) {
 
   telegramBot.onText(/\/start(?:\s+(.+))?/, async (msg, match) => {
     const chatId = String(msg.chat.id);
-    const studentId = match[1] ? match[1].trim().toUpperCase() : null;
+    const studentId = match[1] ? cleanId(match[1]) : null;
 
     if (!studentId) {
       telegramBot.sendMessage(chatId,
@@ -178,7 +216,7 @@ if (TELEGRAM_BOT_TOKEN) {
 
     const student = await getQuery('SELECT * FROM students WHERE id=?', [studentId]);
     if (!student) {
-      telegramBot.sendMessage(chatId, `❌ Student ID "${studentId}" not found. Please check and try again.`);
+      telegramBot.sendMessage(chatId, `❌ Student ID "${studentId}" not found.`);
       return;
     }
 
@@ -190,30 +228,20 @@ if (TELEGRAM_BOT_TOKEN) {
     );
 
     telegramBot.sendMessage(chatId,
-      `✅ Linked successfully!\n\n` +
-      `👦 Student: *${student.name}* (${student.id})\n` +
-      `🚌 Bus: ${student.busId || '—'}\n\n` +
-      `You will now receive *SOS emergency alerts* for this student.`,
+      `✅ Linked!\nStudent: *${student.name}* (${student.id})\nBus: ${student.busId || '—'}`,
       { parse_mode: 'Markdown' }
     );
-    console.log(`📱 Parent linked: chat ${chatId} → ${studentId}`);
   });
 
   telegramBot.onText(/\/status/, async (msg) => {
     const chatId = String(msg.chat.id);
     const link = await getQuery('SELECT * FROM parent_telegram WHERE chatId=?', [chatId]);
-    if (!link) {
-      telegramBot.sendMessage(chatId, 'Not linked. Send `/start STU-001` to link.', { parse_mode: 'Markdown' });
-      return;
-    }
+    if (!link) return telegramBot.sendMessage(chatId, 'Not linked. Send `/start STU-001`.', { parse_mode: 'Markdown' });
     const student = await getQuery('SELECT * FROM students WHERE id=?', [link.studentId]);
-    telegramBot.sendMessage(chatId,
-      `📋 *Status*\nStudent: ${student?.name || '—'} (${link.studentId})\nBus: ${student?.busId || '—'}`,
-      { parse_mode: 'Markdown' }
-    );
+    telegramBot.sendMessage(chatId, `📋 *Status*\n${student?.name || '—'} (${link.studentId})\nBus: ${student?.busId || '—'}`, { parse_mode: 'Markdown' });
   });
 } else {
-  console.warn('⚠️ TELEGRAM_BOT_TOKEN not set — Telegram notifications disabled');
+  console.warn('⚠️ TELEGRAM_BOT_TOKEN not set');
 }
 
 async function notifyParentsSOS(alert) {
@@ -224,26 +252,88 @@ async function notifyParentsSOS(alert) {
       [alert.busId]
     );
     if (!links.length) return;
-
     const text =
-      `🆘 *SOS EMERGENCY ALERT*\n\n` +
+      `🆘 *SOS EMERGENCY*\n\n` +
       `🚌 Bus: *${alert.busId}*\n` +
       `👨‍✈️ Driver: ${alert.driverName || alert.driverId || 'Unknown'}\n` +
-      `📢 Message: ${alert.message}\n` +
-      `📍 Location: ${Number(alert.lat).toFixed(5)}, ${Number(alert.lng).toFixed(5)}\n` +
-      `🕒 Time: ${new Date(alert.ts).toLocaleString()}\n\n` +
+      `📢 ${alert.message}\n` +
+      `📍 ${Number(alert.lat).toFixed(5)}, ${Number(alert.lng).toFixed(5)}\n` +
+      `🕒 ${new Date(alert.ts).toLocaleString()}\n\n` +
       `Please contact the school immediately.`;
+    for (const link of links) {
+      try { await telegramBot.sendMessage(link.chatId, text, { parse_mode: 'Markdown' }); }
+      catch (e) { console.error('TG send fail:', e.message); }
+    }
+  } catch (e) { console.error('notifyParentsSOS:', e); }
+}
+
+// ============================================================
+// WHATSAPP CLOUD API
+// ============================================================
+async function sendWhatsAppTemplate(toPhone, templateName, languageCode, bodyParams) {
+  if (!WHATSAPP_ENABLED) return false;
+  try {
+    const url = `https://graph.facebook.com/${WHATSAPP_API_VERSION}/${WHATSAPP_PHONE_NUMBER_ID}/messages`;
+    const payload = {
+      messaging_product: 'whatsapp',
+      to: String(toPhone).replace(/[^\d]/g, ''),
+      type: 'template',
+      template: {
+        name: templateName,
+        language: { code: languageCode },
+        components: [
+          {
+            type: 'body',
+            parameters: bodyParams.map(p => ({ type: 'text', text: String(p) }))
+          }
+        ]
+      }
+    };
+    const resp = await axios.post(url, payload, {
+      headers: {
+        Authorization: `Bearer ${WHATSAPP_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      timeout: 10000
+    });
+    console.log(`📱 WhatsApp sent to ${toPhone}:`, resp.data?.messages?.[0]?.id || 'ok');
+    return true;
+  } catch (err) {
+    const msg = err.response?.data?.error?.message || err.message;
+    console.error(`WhatsApp send failed for ${toPhone}:`, msg);
+    return false;
+  }
+}
+
+async function notifyParentsWhatsAppSOS(alert) {
+  if (!WHATSAPP_ENABLED) return;
+  try {
+    const links = await allQuery(
+      'SELECT * FROM parent_whatsapp WHERE studentId IN (SELECT id FROM students WHERE busId=?)',
+      [alert.busId]
+    );
+    if (!links.length) return;
+
+    const params = [
+      alert.busId,
+      alert.driverName || alert.driverId || 'Unknown',
+      alert.message || 'Emergency assistance needed!',
+      Number(alert.lat).toFixed(5),
+      Number(alert.lng).toFixed(5),
+      new Date(alert.ts).toLocaleString()
+    ];
 
     for (const link of links) {
-      try {
-        await telegramBot.sendMessage(link.chatId, text, { parse_mode: 'Markdown' });
-        console.log(`📨 Telegram SOS sent to parent chat ${link.chatId} (student ${link.studentId})`);
-      } catch (e) {
-        console.error(`Telegram send failed for ${link.chatId}:`, e.message);
-      }
+      await sendWhatsAppTemplate(
+        link.phoneNumber,
+        WHATSAPP_SOS_TEMPLATE_NAME,
+        WHATSAPP_TEMPLATE_LANG,
+        params
+      );
     }
+    console.log(`📱 WhatsApp SOS sent to ${links.length} parent(s) for ${alert.busId}`);
   } catch (e) {
-    console.error('notifyParentsSOS error:', e);
+    console.error('notifyParentsWhatsAppSOS error:', e);
   }
 }
 
@@ -284,6 +374,9 @@ async function seedDefaults() {
   }
 }
 
+// ============================================================
+// STATE
+// ============================================================
 const activeBuses = new Map();
 const activeStudents = new Map();
 const activeTrips = new Map();
@@ -291,9 +384,10 @@ const lastSave = new Map();
 const lastNotified = new Map();
 const speedStreaks = new Map();
 const alertCooldowns = new Map();
+let exportDebounce = null;
 
 // ============================================================
-// HELPERS
+// UTILS
 // ============================================================
 const getDbSizeBytes = () => { try { return fs.statSync(DB_PATH).size; } catch { return 0; } };
 
@@ -315,7 +409,6 @@ async function sendPushToSub(sub, payload) {
     }, JSON.stringify(payload));
     return true;
   } catch (err) {
-    console.warn('Push failed for', sub.endpoint, err.statusCode);
     if (err.statusCode === 404 || err.statusCode === 410) {
       await runQuery('DELETE FROM push_subscriptions WHERE endpoint=?', [sub.endpoint]);
     }
@@ -332,7 +425,6 @@ async function checkArrivalNotifications(busId, lat, lng) {
   for (const stop of stops) {
     const dist = haversineMeters(lat, lng, stop.lat, stop.lng);
     if (dist > ARRIVAL_DISTANCE_M) continue;
-
     const key = `${busId}:${stop.id}`;
     const last = lastNotified.get(key) || 0;
     if (Date.now() - last < 10 * 60 * 1000) continue;
@@ -342,18 +434,13 @@ async function checkArrivalNotifications(busId, lat, lng) {
       title: '🚌 Bus Arriving Soon',
       body: `${busId} is arriving at ${stop.name} (${Math.round(dist)}m away)`,
       icon: '/icon-192.png',
-      data: { busId, stopId: stop.id, stopName: stop.name, lat: stop.lat, lng: stop.lng }
+      data: { busId, stopId: stop.id, stopName: stop.name }
     };
-
     for (const sub of subs) await sendPushToSub(sub, payload);
-    for (const s of subs) {
-      await runQuery(
-        'INSERT INTO arrival_notifications (studentId,busId,stopId,stopName,ts) VALUES (?,?,?,?,?)',
-        [s.studentId, busId, stop.id, stop.name, Date.now()]
-      );
-    }
+    for (const s of subs)
+      await runQuery('INSERT INTO arrival_notifications (studentId,busId,stopId,stopName,ts) VALUES (?,?,?,?,?)',
+        [s.studentId, busId, stop.id, stop.name, Date.now()]);
     io.to(`bus-${busId}`).emit('arrival-alert', payload);
-    console.log(`🔔 Arrival push sent: ${busId} near ${stop.name}`);
   }
 }
 
@@ -372,7 +459,6 @@ async function raiseSystemAlert(busId, driverId, driverName, type, message, lat,
   const alert = await getQuery('SELECT * FROM system_alerts WHERE id=?', [r.id]);
   io.to('admins').emit('system-alert', alert);
   io.to('dashboard').emit('system-alert', alert);
-  console.log(`⚠️ [${type}] ${busId}: ${message}`);
   return alert;
 }
 
@@ -382,12 +468,9 @@ async function checkSpeeding(busId, driverId, lat, lng, speedKmh) {
     speedStreaks.set(busId, count);
     if (count >= SPEEDING_CONSECUTIVE) {
       const driver = await getQuery('SELECT * FROM drivers WHERE id=?', [driverId]);
-      await raiseSystemAlert(
-        busId, driverId, driver?.name || driverId,
-        'SPEEDING',
-        `${busId} exceeding speed limit: ${Math.round(speedKmh)} km/h (limit ${SPEEDING_THRESHOLD_KMH} km/h)`,
-        lat, lng, speedKmh
-      );
+      await raiseSystemAlert(busId, driverId, driver?.name || driverId, 'SPEEDING',
+        `${busId} exceeding speed limit: ${Math.round(speedKmh)} km/h`,
+        lat, lng, speedKmh);
       speedStreaks.set(busId, 0);
     }
   } else {
@@ -398,7 +481,6 @@ async function checkSpeeding(busId, driverId, lat, lng, speedKmh) {
 async function checkRouteDeviation(busId, driverId, lat, lng, speedKmh) {
   const stops = await allQuery('SELECT * FROM stops WHERE busId=?', [busId]);
   if (!stops.length) return;
-
   let minDist = Infinity;
   for (const s of stops) {
     const d = haversineMeters(lat, lng, s.lat, s.lng);
@@ -406,12 +488,9 @@ async function checkRouteDeviation(busId, driverId, lat, lng, speedKmh) {
   }
   if (minDist > DEVIATION_THRESHOLD_M) {
     const driver = await getQuery('SELECT * FROM drivers WHERE id=?', [driverId]);
-    await raiseSystemAlert(
-      busId, driverId, driver?.name || driverId,
-      'DEVIATION',
-      `${busId} is ${Math.round(minDist)} m away from nearest stop (limit ${DEVIATION_THRESHOLD_M} m)`,
-      lat, lng, speedKmh
-    );
+    await raiseSystemAlert(busId, driverId, driver?.name || driverId, 'DEVIATION',
+      `${busId} is ${Math.round(minDist)} m from nearest stop`,
+      lat, lng, speedKmh);
   }
 }
 
@@ -423,12 +502,11 @@ async function startTrip(busId, driverId) {
     [busId, driverId || null, startedAt, null]
   );
   const trip = {
-    tripId: r.id, busId, driverId,
-    startedAt, speeds: [], distanceM: 0, maxSpeed: 0, points: 0,
+    tripId: r.id, busId, driverId, startedAt,
+    speeds: [], distanceM: 0, maxSpeed: 0, points: 0,
     lastLat: null, lastLng: null
   };
   activeTrips.set(busId, trip);
-  console.log(`🚌 Trip #${r.id} started for ${busId}`);
   return trip;
 }
 
@@ -437,25 +515,24 @@ async function stopTrip(busId) {
   if (!trip) return null;
   const endedAt = Date.now();
   const avgSpeed = trip.speeds.length
-    ? trip.speeds.reduce((a, b) => a + b, 0) / trip.speeds.length
-    : 0;
+    ? trip.speeds.reduce((a, b) => a + b, 0) / trip.speeds.length : 0;
   await runQuery(
     'UPDATE trips SET endedAt=?, distanceM=?, avgSpeed=?, maxSpeed=?, points=? WHERE id=?',
     [endedAt, trip.distanceM, avgSpeed, trip.maxSpeed, trip.points, trip.tripId]
   );
   activeTrips.delete(busId);
-  return { tripId: trip.tripId, busId, endedAt, distanceM: trip.distanceM, avgSpeed, maxSpeed: trip.maxSpeed, points: trip.points };
+  return { tripId: trip.tripId, busId, endedAt };
 }
 
 // ============================================================
-// DB SIZE + AUTO EXPORT
+// AUTO EXPORT
 // ============================================================
 async function exportAndCleanup(reason = 'manual') {
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
   const filename = `export-${ts}.json`;
   const filePath = path.join(EXPORT_DIR, filename);
 
-  const [drivers, buses, students, stops, trips, locations, sos, subs, sysAlerts, parentTg] = await Promise.all([
+  const [drivers, buses, students, stops, trips, locations, sos, subs, sysAlerts, parentTg, parentWa] = await Promise.all([
     allQuery('SELECT * FROM drivers'),
     allQuery('SELECT * FROM buses'),
     allQuery('SELECT * FROM students'),
@@ -465,7 +542,8 @@ async function exportAndCleanup(reason = 'manual') {
     allQuery('SELECT * FROM sos_alerts'),
     allQuery('SELECT studentId,busId,endpoint,p256dh,auth,ts FROM push_subscriptions'),
     allQuery('SELECT * FROM system_alerts'),
-    allQuery('SELECT * FROM parent_telegram')
+    allQuery('SELECT * FROM parent_telegram'),
+    allQuery('SELECT * FROM parent_whatsapp')
   ]);
 
   const payload = {
@@ -476,15 +554,15 @@ async function exportAndCleanup(reason = 'manual') {
       drivers: drivers.length, buses: buses.length, students: students.length,
       stops: stops.length, trips: trips.length, locations: locations.length,
       sos: sos.length, pushSubscriptions: subs.length,
-      systemAlerts: sysAlerts.length, parentTelegram: parentTg.length
+      systemAlerts: sysAlerts.length, parentTelegram: parentTg.length,
+      parentWhatsapp: parentWa.length
     },
     data: {
       drivers, buses, students, stops, trips, locations,
       sos_alerts: sos, push_subscriptions: subs,
-      system_alerts: sysAlerts, parent_telegram: parentTg
+      system_alerts: sysAlerts, parent_telegram: parentTg, parent_whatsapp: parentWa
     }
   };
-
   fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf-8');
   await runQuery('DELETE FROM locations');
   await runQuery('DELETE FROM trips');
@@ -494,22 +572,26 @@ async function exportAndCleanup(reason = 'manual') {
   return { filename, path: filePath, counts: payload.counts };
 }
 
-async function checkAutoExport() {
-  const size = getDbSizeBytes();
-  const cap = DB_CAPACITY_MB * 1024 * 1024;
-  const pct = cap ? (size / cap) * 100 : 0;
-  if (pct >= AUTO_EXPORT_PERCENT) {
-    console.log(`⚠️ DB reached ${pct.toFixed(1)}%. Auto-exporting…`);
-    await exportAndCleanup(`auto-${AUTO_EXPORT_PERCENT}%`).catch(e => console.error(e));
-  }
+function scheduleAutoExportCheck() {
+  if (exportDebounce) return;
+  exportDebounce = setTimeout(async () => {
+    exportDebounce = null;
+    const size = getDbSizeBytes();
+    const cap = DB_CAPACITY_MB * 1024 * 1024;
+    const pct = cap ? (size / cap) * 100 : 0;
+    if (pct >= AUTO_EXPORT_PERCENT) {
+      console.log(`⚠️ DB at ${pct.toFixed(1)}% → auto export`);
+      await exportAndCleanup(`auto-${AUTO_EXPORT_PERCENT}%`).catch(e => console.error(e));
+    }
+  }, 5000);
 }
 
 // ============================================================
-// DB INFO + EXPORT API
+// DB INFO
 // ============================================================
 app.get('/api/db/info', async (_req, res) => {
   try {
-    const [d, b, s, st, tr, lo, so, ps, sa, pt] = await Promise.all([
+    const [d, b, s, st, tr, lo, so, ps, sa, pt, pw] = await Promise.all([
       getQuery('SELECT COUNT(*) AS c FROM drivers'),
       getQuery('SELECT COUNT(*) AS c FROM buses'),
       getQuery('SELECT COUNT(*) AS c FROM students'),
@@ -519,7 +601,8 @@ app.get('/api/db/info', async (_req, res) => {
       getQuery('SELECT COUNT(*) AS c FROM sos_alerts'),
       getQuery('SELECT COUNT(*) AS c FROM push_subscriptions'),
       getQuery('SELECT COUNT(*) AS c FROM system_alerts'),
-      getQuery('SELECT COUNT(*) AS c FROM parent_telegram')
+      getQuery('SELECT COUNT(*) AS c FROM parent_telegram'),
+      getQuery('SELECT COUNT(*) AS c FROM parent_whatsapp')
     ]);
     const size = getDbSizeBytes();
     const cap = DB_CAPACITY_MB * 1024 * 1024;
@@ -541,7 +624,7 @@ app.get('/api/db/info', async (_req, res) => {
       counts: {
         drivers: d.c, buses: b.c, students: s.c, stops: st.c,
         trips: tr.c, locations: lo.c, sos: so.c, pushSubscriptions: ps.c,
-        systemAlerts: sa.c, parentTelegram: pt.c
+        systemAlerts: sa.c, parentTelegram: pt.c, parentWhatsapp: pw.c
       },
       exports
     });
@@ -549,54 +632,33 @@ app.get('/api/db/info', async (_req, res) => {
 });
 
 app.post('/api/db/export', async (_req, res) => {
-  try {
-    const r = await exportAndCleanup('manual');
-    res.json({ ok: true, ...r });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  try { res.json({ ok: true, ...(await exportAndCleanup('manual')) }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.use('/exports', express.static(EXPORT_DIR));
 
 // ============================================================
-// PARENT TELEGRAM API
-// ============================================================
-app.get('/api/parent-telegram', async (_req, res) => {
-  try {
-    const rows = await allQuery('SELECT * FROM parent_telegram ORDER BY linkedAt DESC');
-    res.json(rows);
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-app.delete('/api/parent-telegram/:id', async (req, res) => {
-  try {
-    await runQuery('DELETE FROM parent_telegram WHERE id=?', [req.params.id]);
-    res.json({ ok: true });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// ============================================================
 // PUSH API
 // ============================================================
-app.get('/api/push/vapid-public-key', (_req, res) => {
-  res.json({ publicKey: vapidPublicKey });
-});
+app.get('/api/push/vapid-public-key', (_req, res) => res.json({ publicKey: vapidPublicKey }));
 
 app.post('/api/push/subscribe', async (req, res) => {
+  if (!rateLimit('push:' + req.ip, 10)) return res.status(429).json({ error: 'Too many requests' });
   try {
     const { studentId, busId, subscription } = req.body;
     if (!studentId || !busId || !subscription?.endpoint) {
       return res.status(400).json({ error: 'studentId, busId, subscription required' });
     }
     const { endpoint, keys } = subscription;
-    if (!keys?.p256dh || !keys?.auth) {
-      return res.status(400).json({ error: 'subscription keys required' });
-    }
+    if (!keys?.p256dh || !keys?.auth) return res.status(400).json({ error: 'keys required' });
+
     await runQuery(
       `INSERT INTO push_subscriptions (studentId,busId,endpoint,p256dh,auth,ts)
        VALUES (?,?,?,?,?,?)
        ON CONFLICT(endpoint) DO UPDATE SET
          studentId=excluded.studentId, busId=excluded.busId, ts=excluded.ts`,
-      [studentId, busId, endpoint, keys.p256dh, keys.auth, Date.now()]
+      [cleanId(studentId), cleanId(busId), endpoint, keys.p256dh, keys.auth, Date.now()]
     );
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -610,40 +672,32 @@ app.post('/api/push/unsubscribe', async (req, res) => {
 });
 
 app.get('/api/push/test', async (req, res) => {
-  const busId = req.query.busId;
+  const busId = req.query.busId ? cleanId(req.query.busId) : null;
   const subs = busId
     ? await allQuery('SELECT * FROM push_subscriptions WHERE busId=?', [busId])
     : await allQuery('SELECT * FROM push_subscriptions');
-
   let sent = 0;
   for (const sub of subs) {
-    const ok = await sendPushToSub(sub, {
+    if (await sendPushToSub(sub, {
       title: '🔔 Test Notification',
       body: 'Push notifications are working!',
       icon: '/icon-192.png'
-    });
-    if (ok) sent++;
+    })) sent++;
   }
   res.json({ ok: true, subscriptions: subs.length, sent });
 });
 
 // ============================================================
-// SOS ROUTES
+// SOS
 // ============================================================
 app.get('/api/sos/active', async (_req, res) => {
-  try {
-    const rows = await allQuery('SELECT * FROM sos_alerts WHERE acknowledged=0 ORDER BY ts DESC');
-    res.json(rows);
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  try { res.json(await allQuery('SELECT * FROM sos_alerts WHERE acknowledged=0 ORDER BY ts DESC')); }
+  catch (e) { res.status(500).json({ error: e.message }); }
 });
-
 app.get('/api/sos', async (_req, res) => {
-  try {
-    const alerts = await allQuery('SELECT * FROM sos_alerts ORDER BY ts DESC LIMIT 100');
-    res.json(alerts);
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  try { res.json(await allQuery('SELECT * FROM sos_alerts ORDER BY ts DESC LIMIT 100')); }
+  catch (e) { res.status(500).json({ error: e.message }); }
 });
-
 app.post('/api/sos/:id/ack', async (req, res) => {
   try {
     await runQuery('UPDATE sos_alerts SET acknowledged=1, acknowledgedAt=? WHERE id=?',
@@ -657,22 +711,16 @@ app.post('/api/sos/:id/ack', async (req, res) => {
 });
 
 // ============================================================
-// SYSTEM ALERTS (Speeding / Deviation)
+// SYSTEM ALERTS
 // ============================================================
 app.get('/api/alerts/active', async (_req, res) => {
-  try {
-    const rows = await allQuery('SELECT * FROM system_alerts WHERE acknowledged=0 ORDER BY ts DESC');
-    res.json(rows);
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  try { res.json(await allQuery('SELECT * FROM system_alerts WHERE acknowledged=0 ORDER BY ts DESC')); }
+  catch (e) { res.status(500).json({ error: e.message }); }
 });
-
 app.get('/api/alerts', async (_req, res) => {
-  try {
-    const rows = await allQuery('SELECT * FROM system_alerts ORDER BY ts DESC LIMIT 200');
-    res.json(rows);
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  try { res.json(await allQuery('SELECT * FROM system_alerts ORDER BY ts DESC LIMIT 200')); }
+  catch (e) { res.status(500).json({ error: e.message }); }
 });
-
 app.post('/api/alerts/:id/ack', async (req, res) => {
   try {
     await runQuery('UPDATE system_alerts SET acknowledged=1, acknowledgedAt=? WHERE id=?',
@@ -685,18 +733,14 @@ app.post('/api/alerts/:id/ack', async (req, res) => {
 });
 
 // ============================================================
-// TRIP REPORTS + CSV
+// TRIP REPORTS
 // ============================================================
 app.get('/api/trips', async (req, res) => {
   const date = req.query.date || new Date().toISOString().slice(0, 10);
   const start = new Date(date + 'T00:00:00').getTime();
   const end   = new Date(date + 'T23:59:59.999').getTime();
   try {
-    const rows = await allQuery(
-      'SELECT * FROM trips WHERE startedAt BETWEEN ? AND ? ORDER BY startedAt ASC',
-      [start, end]
-    );
-    res.json({ date, trips: rows });
+    res.json({ date, trips: await allQuery('SELECT * FROM trips WHERE startedAt BETWEEN ? AND ? ORDER BY startedAt ASC', [start, end]) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -705,33 +749,22 @@ app.get('/api/reports/daily', async (req, res) => {
   const start = new Date(date + 'T00:00:00').getTime();
   const end   = new Date(date + 'T23:59:59.999').getTime();
   try {
-    const trips = await allQuery(
-      'SELECT * FROM trips WHERE startedAt BETWEEN ? AND ? ORDER BY startedAt ASC',
-      [start, end]
-    );
+    const trips = await allQuery('SELECT * FROM trips WHERE startedAt BETWEEN ? AND ? ORDER BY startedAt ASC', [start, end]);
     const byBus = {};
     for (const t of trips) {
-      if (!byBus[t.busId]) byBus[t.busId] = {
-        busId: t.busId, trips: 0, distanceM: 0, durationMs: 0,
-        maxSpeed: 0, points: 0
-      };
+      if (!byBus[t.busId]) byBus[t.busId] = { busId: t.busId, trips: 0, distanceM: 0, durationMs: 0, maxSpeed: 0, points: 0 };
       const b = byBus[t.busId];
-      b.trips += 1;
-      b.distanceM += (t.distanceM || 0);
+      b.trips++; b.distanceM += t.distanceM || 0;
       b.maxSpeed = Math.max(b.maxSpeed, t.maxSpeed || 0);
-      b.points += (t.points || 0);
+      b.points += t.points || 0;
       b.durationMs += ((t.endedAt || Date.now()) - (t.startedAt || 0));
     }
     const summary = Object.values(byBus).map(b => ({
-      busId: b.busId,
-      trips: b.trips,
+      busId: b.busId, trips: b.trips,
       distanceKm: Number((b.distanceM / 1000).toFixed(2)),
       durationMin: Math.round(b.durationMs / 60000),
-      avgSpeedKmh: b.durationMs > 0
-        ? Number(((b.distanceM / 1000) / (b.durationMs / 3600000)).toFixed(1))
-        : 0,
-      maxSpeedKmh: Math.round(b.maxSpeed),
-      points: b.points
+      avgSpeedKmh: b.durationMs > 0 ? Number(((b.distanceM / 1000) / (b.durationMs / 3600000)).toFixed(1)) : 0,
+      maxSpeedKmh: Math.round(b.maxSpeed), points: b.points
     }));
     res.json({ date, summary, trips });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -742,53 +775,40 @@ app.get('/api/reports/daily.csv', async (req, res) => {
   const start = new Date(date + 'T00:00:00').getTime();
   const end   = new Date(date + 'T23:59:59.999').getTime();
   try {
-    const trips = await allQuery(
-      'SELECT * FROM trips WHERE startedAt BETWEEN ? AND ? ORDER BY startedAt ASC',
-      [start, end]
-    );
-
-    const header = ['TripID','BusID','DriverID','Start','End','DurationMin','DistanceKm','AvgSpeedKmh','MaxSpeedKmh','Points'];
-    const lines = [header.join(',')];
-
+    const trips = await allQuery('SELECT * FROM trips WHERE startedAt BETWEEN ? AND ? ORDER BY startedAt ASC', [start, end]);
+    const lines = [['TripID','BusID','DriverID','Start','End','DurationMin','DistanceKm','AvgSpeedKmh','MaxSpeedKmh','Points'].join(',')];
     for (const t of trips) {
       const durationMin = ((t.endedAt || Date.now()) - (t.startedAt || 0)) / 60000;
-      const distanceKm  = (t.distanceM || 0) / 1000;
+      const distanceKm = (t.distanceM || 0) / 1000;
       const avgKmh = durationMin > 0 ? (distanceKm / (durationMin / 60)) : 0;
-      lines.push([
-        t.id, t.busId, t.driverId || '',
-        new Date(t.startedAt).toISOString(),
-        t.endedAt ? new Date(t.endedAt).toISOString() : '',
-        durationMin.toFixed(1), distanceKm.toFixed(2), avgKmh.toFixed(1),
-        Math.round(t.maxSpeed || 0), t.points || 0
-      ].join(','));
+      lines.push([t.id, t.busId, t.driverId || '', new Date(t.startedAt).toISOString(),
+        t.endedAt ? new Date(t.endedAt).toISOString() : '', durationMin.toFixed(1),
+        distanceKm.toFixed(2), avgKmh.toFixed(1), Math.round(t.maxSpeed || 0), t.points || 0].join(','));
     }
-
-    const csv = lines.join('\n');
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="trip-report-${date}.csv"`);
-    res.send(csv);
+    res.send(lines.join('\n'));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // ============================================================
-// MASTER DATA API
+// MASTER DATA
 // ============================================================
 app.get('/api/state', async (_req, res) => {
   const drivers = await allQuery('SELECT * FROM drivers');
   const buses = await allQuery('SELECT * FROM buses');
   const students = await allQuery('SELECT * FROM students');
-  res.json({
-    drivers, buses,
-    students: students.map(s => ({ ...s, allowDriverTrack: !!s.allowDriverTrack }))
-  });
+  res.json({ drivers, buses, students: students.map(s => ({ ...s, allowDriverTrack: !!s.allowDriverTrack })) });
 });
 
 app.post('/api/drivers', async (req, res) => {
-  const { id, name, busId } = req.body;
+  const id = cleanId(req.body.id);
+  const name = String(req.body.name || '').slice(0, 80);
+  const busId = req.body.busId ? cleanId(req.body.busId) : null;
   if (!id) return res.status(400).json({ error: 'id required' });
   await runQuery(`INSERT INTO drivers (id,name,busId) VALUES (?,?,?)
                   ON CONFLICT(id) DO UPDATE SET name=excluded.name, busId=excluded.busId`,
-                 [id, name || '', busId || null]);
+                 [id, name, busId]);
   if (busId) await runQuery('UPDATE buses SET driverId=? WHERE id=?', [id, busId]);
   res.json(await getQuery('SELECT * FROM drivers WHERE id=?', [id]));
 });
@@ -801,16 +821,17 @@ app.delete('/api/drivers/:id', async (req, res) => {
 });
 
 app.post('/api/students', async (req, res) => {
-  const { id, name, busId, allowDriverTrack, stopId } = req.body;
+  const id = cleanId(req.body.id);
+  const name = String(req.body.name || '').slice(0, 80);
+  const busId = req.body.busId ? cleanId(req.body.busId) : null;
+  const stopId = req.body.stopId ? Number(req.body.stopId) : null;
+  const allow = !!req.body.allowDriverTrack;
   if (!id) return res.status(400).json({ error: 'id required' });
   await runQuery(
     `INSERT INTO students (id,name,busId,allowDriverTrack,stopId) VALUES (?,?,?,?,?)
-     ON CONFLICT(id) DO UPDATE SET
-       name=excluded.name,
-       busId=excluded.busId,
-       allowDriverTrack=excluded.allowDriverTrack,
-       stopId=excluded.stopId`,
-    [id, name || '', busId || null, allowDriverTrack ? 1 : 0, stopId || null]
+     ON CONFLICT(id) DO UPDATE SET name=excluded.name, busId=excluded.busId,
+       allowDriverTrack=excluded.allowDriverTrack, stopId=excluded.stopId`,
+    [id, name, busId, allow ? 1 : 0, stopId]
   );
   const row = await getQuery('SELECT * FROM students WHERE id=?', [id]);
   res.json({ ...row, allowDriverTrack: !!row.allowDriverTrack });
@@ -822,11 +843,13 @@ app.delete('/api/students/:id', async (req, res) => {
 });
 
 app.post('/api/buses', async (req, res) => {
-  const { id, name, driverId } = req.body;
+  const id = cleanId(req.body.id);
+  const name = String(req.body.name || id).slice(0, 80);
+  const driverId = req.body.driverId ? cleanId(req.body.driverId) : null;
   if (!id) return res.status(400).json({ error: 'id required' });
   await runQuery(`INSERT INTO buses (id,name,driverId) VALUES (?,?,?)
                   ON CONFLICT(id) DO UPDATE SET name=excluded.name, driverId=excluded.driverId`,
-                 [id, name || id, driverId || null]);
+                 [id, name, driverId]);
   if (driverId) await runQuery('UPDATE drivers SET busId=? WHERE id=?', [id, driverId]);
   res.json(await getQuery('SELECT * FROM buses WHERE id=?', [id]));
 });
@@ -839,27 +862,21 @@ app.delete('/api/buses/:id', async (req, res) => {
 });
 
 app.post('/api/login', async (req, res) => {
+  if (!rateLimit('login:' + req.ip, 30)) return res.status(429).json({ error: 'Too many attempts' });
   const { role, id } = req.body;
   if (role === 'admin')     return res.json({ ok: true, profile: { role: 'admin', id: 'admin' } });
   if (role === 'dashboard') return res.json({ ok: true, profile: { role: 'dashboard', id: 'dashboard' } });
   if (role === 'driver') {
-    const d = await getQuery('SELECT * FROM drivers WHERE id=?', [id]);
+    const d = await getQuery('SELECT * FROM drivers WHERE id=?', [cleanId(id)]);
     if (!d) return res.status(404).json({ error: 'Driver ID not found' });
     return res.json({ ok: true, profile: { role: 'driver', ...d } });
   }
   if (role === 'student') {
-    const s = await getQuery('SELECT * FROM students WHERE id=?', [id]);
+    const s = await getQuery('SELECT * FROM students WHERE id=?', [cleanId(id)]);
     if (!s) return res.status(404).json({ error: 'Student ID not found' });
     let homeStop = null;
     if (s.stopId) homeStop = await getQuery('SELECT * FROM stops WHERE id=?', [s.stopId]);
-    return res.json({
-      ok: true,
-      profile: {
-        role: 'student', ...s,
-        allowDriverTrack: !!s.allowDriverTrack,
-        homeStop
-      }
-    });
+    return res.json({ ok: true, profile: { role: 'student', ...s, allowDriverTrack: !!s.allowDriverTrack, homeStop } });
   }
   res.status(400).json({ error: 'unknown role' });
 });
@@ -868,21 +885,28 @@ app.post('/api/login', async (req, res) => {
 // STOPS
 // ============================================================
 app.get('/api/stops/:busId', async (req, res) => {
-  res.json(await allQuery('SELECT * FROM stops WHERE busId=? ORDER BY sortOrder ASC, id ASC', [req.params.busId]));
+  res.json(await allQuery('SELECT * FROM stops WHERE busId=? ORDER BY sortOrder ASC, id ASC', [cleanId(req.params.busId)]));
 });
 app.post('/api/stops', async (req, res) => {
-  const { busId, name, lat, lng, sortOrder } = req.body;
-  if (!busId || !name || lat == null || lng == null) return res.status(400).json({ error: 'busId, name, lat, lng required' });
+  const busId = cleanId(req.body.busId);
+  const name = String(req.body.name || '').slice(0, 80);
+  const lat = safeFloat(req.body.lat);
+  const lng = safeFloat(req.body.lng);
+  const sortOrder = Number(req.body.sortOrder) || 0;
+  if (!busId || !name) return res.status(400).json({ error: 'busId and name required' });
+  if (!lat || !lng) return res.status(400).json({ error: 'valid lat, lng required' });
   const r = await runQuery('INSERT INTO stops (busId,name,lat,lng,sortOrder) VALUES (?,?,?,?,?)',
-    [busId, name, Number(lat), Number(lng), sortOrder || 0]);
-  res.json({ id: r.id, busId, name, lat: Number(lat), lng: Number(lng), sortOrder: sortOrder || 0 });
+    [busId, name, lat, lng, sortOrder]);
+  res.json({ id: r.id, busId, name, lat, lng, sortOrder });
 });
 app.delete('/api/stops/:id', async (req, res) => {
   await runQuery('DELETE FROM stops WHERE id=?', [req.params.id]);
+  await runQuery('UPDATE students SET stopId=NULL WHERE stopId=?', [req.params.id]);
   res.json({ ok: true });
 });
 app.post('/api/stops/reorder', async (req, res) => {
-  const { busId, order } = req.body;
+  const busId = cleanId(req.body.busId);
+  const order = req.body.order;
   if (!busId || !Array.isArray(order)) return res.status(400).json({ error: 'busId and order[] required' });
   for (let i = 0; i < order.length; i++)
     await runQuery('UPDATE stops SET sortOrder=? WHERE id=? AND busId=?', [i + 1, order[i], busId]);
@@ -905,32 +929,27 @@ app.get('/api/route', async (req, res) => {
 });
 
 app.get('/api/eta/student/:studentId', async (req, res) => {
-  const s = await getQuery('SELECT * FROM students WHERE id=?', [req.params.studentId]);
+  const s = await getQuery('SELECT * FROM students WHERE id=?', [cleanId(req.params.studentId)]);
   if (!s) return res.status(404).json({ error: 'student not found' });
   if (!s.stopId) return res.json({ stop: null, eta: null });
   const stop = await getQuery('SELECT * FROM stops WHERE id=?', [s.stopId]);
   if (!stop) return res.json({ stop: null, eta: null });
-
   const current = activeBuses.get(s.busId);
   if (!current) return res.json({ stop, eta: null, distance_m: null, live: false });
-
   try {
-    const r = await fetch(
-      `https://router.project-osrm.org/route/v1/driving/${current.lng},${current.lat};${stop.lng},${stop.lat}?overview=false`
-    );
+    const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${current.lng},${current.lat};${stop.lng},${stop.lat}?overview=false`);
     const j = await r.json();
     const rt = j.routes?.[0];
     res.json({
       stop, live: true, busId: s.busId,
-      distance_m: rt?.distance ?? null,
-      eta_seconds: rt?.duration ?? null,
+      distance_m: rt?.distance ?? null, eta_seconds: rt?.duration ?? null,
       from: { lat: current.lat, lng: current.lng }
     });
-  } catch (e) { res.status(502).json({ error: 'OSRM failed: ' + e.message }); }
+  } catch (e) { res.status(502).json({ error: 'OSRM failed' }); }
 });
 
 app.get('/api/eta/:busId', async (req, res) => {
-  const busId = req.params.busId;
+  const busId = cleanId(req.params.busId);
   const current = activeBuses.get(busId);
   if (!current) return res.status(404).json({ error: 'bus not live' });
   const stops = await allQuery('SELECT * FROM stops WHERE busId=? ORDER BY sortOrder ASC, id ASC', [busId]);
@@ -951,10 +970,52 @@ app.get('/api/eta/:busId', async (req, res) => {
 });
 
 app.get('/api/history/:busId', async (req, res) => {
-  const limit = Number(req.query.limit || 1000);
+  const limit = Math.min(Number(req.query.limit || 1000), 5000);
   const rows = await allQuery('SELECT lat,lng,speed,heading,ts FROM locations WHERE busId=? ORDER BY ts ASC LIMIT ?',
-    [req.params.busId, limit]);
-  res.json({ busId: req.params.busId, count: rows.length, points: rows });
+    [cleanId(req.params.busId), limit]);
+  res.json({ busId: cleanId(req.params.busId), count: rows.length, points: rows });
+});
+
+// ============================================================
+// PARENT TELEGRAM
+// ============================================================
+app.get('/api/parent-telegram', async (_req, res) => {
+  try { res.json(await allQuery('SELECT * FROM parent_telegram ORDER BY linkedAt DESC')); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete('/api/parent-telegram/:id', async (req, res) => {
+  try { await runQuery('DELETE FROM parent_telegram WHERE id=?', [req.params.id]); res.json({ ok: true }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ============================================================
+// PARENT WHATSAPP
+// ============================================================
+app.get('/api/parent-whatsapp', async (_req, res) => {
+  try { res.json(await allQuery('SELECT * FROM parent_whatsapp ORDER BY linkedAt DESC')); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/parent-whatsapp', async (req, res) => {
+  try {
+    const { studentId, phoneNumber, parentName } = req.body;
+    if (!studentId || !phoneNumber) return res.status(400).json({ error: 'studentId and phoneNumber required' });
+    const cleaned = String(phoneNumber).replace(/[^\d]/g, '');
+    if (cleaned.length < 10) return res.status(400).json({ error: 'invalid phone number' });
+
+    await runQuery(
+      `INSERT INTO parent_whatsapp (studentId, phoneNumber, parentName, linkedAt)
+       VALUES (?,?,?,?)
+       ON CONFLICT(phoneNumber) DO UPDATE SET studentId=excluded.studentId, parentName=excluded.parentName, linkedAt=excluded.linkedAt`,
+      [cleanId(studentId), cleaned, String(parentName || 'Parent').slice(0, 80), Date.now()]
+    );
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.delete('/api/parent-whatsapp/:id', async (req, res) => {
+  try { await runQuery('DELETE FROM parent_whatsapp WHERE id=?', [req.params.id]); res.json({ ok: true }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // ============================================================
@@ -962,90 +1023,91 @@ app.get('/api/history/:busId', async (req, res) => {
 // ============================================================
 io.on('connection', socket => {
   const { role, userId, busId } = socket.handshake.query;
+  const uid = cleanId(userId);
+  const bid = cleanId(busId);
 
-  if (role === 'driver' && busId) {
-    socket.join(`bus-${busId}`);
-    socket.on('trip-start', async () => { await startTrip(busId, userId); });
-    socket.on('trip-stop', async () => { await stopTrip(busId); });
+  if (role === 'driver' && bid) {
+    socket.join(`bus-${bid}`);
+    socket.on('trip-start', async () => { await startTrip(bid, uid); });
+    socket.on('trip-stop', async () => { await stopTrip(bid); });
 
     socket.on('driver-location', async pkt => {
+      const lat = safeFloat(pkt.lat);
+      const lng = safeFloat(pkt.lng);
+      if (!lat && !lng) return;
       const loc = {
-        busId, driverId: userId,
-        lat: Number(pkt.lat), lng: Number(pkt.lng),
-        speed: Number(pkt.speed) || 0, heading: Number(pkt.heading) || 0,
+        busId: bid, driverId: uid, lat, lng,
+        speed: safeFloat(pkt.speed), heading: safeFloat(pkt.heading),
         ts: Date.now()
       };
-      activeBuses.set(busId, loc);
-      io.to(`bus-${busId}`).emit('location-update', loc);
+      activeBuses.set(bid, loc);
+      io.to(`bus-${bid}`).emit('location-update', loc);
       io.to('admins').emit('fleet-location', loc);
       io.to('dashboard').emit('fleet-location', loc);
 
-      checkSpeeding(busId, userId, loc.lat, loc.lng, loc.speed).catch(e => console.error(e));
-      checkRouteDeviation(busId, userId, loc.lat, loc.lng, loc.speed).catch(e => console.error(e));
+      checkSpeeding(bid, uid, lat, lng, loc.speed).catch(() => {});
+      checkRouteDeviation(bid, uid, lat, lng, loc.speed).catch(() => {});
 
-      const trip = activeTrips.get(busId);
+      const trip = activeTrips.get(bid);
       if (trip) {
         trip.speeds.push(loc.speed);
         trip.maxSpeed = Math.max(trip.maxSpeed, loc.speed);
-        trip.points += 1;
-        if (trip.lastLat != null && trip.lastLng != null) {
-          trip.distanceM += haversineMeters(trip.lastLat, trip.lastLng, loc.lat, loc.lng);
-        }
-        trip.lastLat = loc.lat;
-        trip.lastLng = loc.lng;
+        trip.points++;
+        if (trip.lastLat != null) trip.distanceM += haversineMeters(trip.lastLat, trip.lastLng, lat, lng);
+        trip.lastLat = lat; trip.lastLng = lng;
       }
 
-      if (!lastSave.has(busId) || Date.now() - lastSave.get(busId) > 10000) {
-        lastSave.set(busId, Date.now());
+      if (!lastSave.has(bid) || Date.now() - lastSave.get(bid) > 10000) {
+        lastSave.set(bid, Date.now());
         try {
           await runQuery('INSERT INTO locations (busId,lat,lng,speed,heading,ts) VALUES (?,?,?,?,?,?)',
-            [busId, loc.lat, loc.lng, loc.speed, loc.heading, loc.ts]);
-          await checkAutoExport();
-        } catch (e) { console.error(e); }
+            [bid, lat, lng, loc.speed, loc.heading, loc.ts]);
+          scheduleAutoExportCheck();
+        } catch (e) { /* ignore */ }
       }
 
-      checkArrivalNotifications(busId, loc.lat, loc.lng).catch(e => console.error('Arrival check:', e));
+      checkArrivalNotifications(bid, lat, lng).catch(() => {});
     });
 
     socket.on('sos-trigger', async pkt => {
-      const driver = await getQuery('SELECT * FROM drivers WHERE id=?', [userId]);
-      const current = activeBuses.get(busId);
-      const lat = Number(pkt.lat ?? current?.lat ?? 0);
-      const lng = Number(pkt.lng ?? current?.lng ?? 0);
-      const msg = pkt.message || 'Emergency assistance needed!';
+      const driver = await getQuery('SELECT * FROM drivers WHERE id=?', [uid]);
+      const cur = activeBuses.get(bid);
+      const lat = safeFloat(pkt.lat ?? cur?.lat ?? 0);
+      const lng = safeFloat(pkt.lng ?? cur?.lng ?? 0);
+      const msg = String(pkt.message || 'Emergency assistance needed!').slice(0, 200);
       const ts = Date.now();
 
       const r = await runQuery(
         `INSERT INTO sos_alerts (busId,driverId,driverName,lat,lng,message,ts,acknowledged)
          VALUES (?,?,?,?,?,?,?,0)`,
-        [busId, userId, driver?.name || userId, lat, lng, msg, ts]
+        [bid, uid, driver?.name || uid, lat, lng, msg, ts]
       );
       const alert = await getQuery('SELECT * FROM sos_alerts WHERE id=?', [r.id]);
       io.to('admins').emit('sos-alert', alert);
       io.to('dashboard').emit('sos-alert', alert);
-      io.to(`bus-${busId}`).emit('sos-alert', alert);
-      console.log(`🆘 SOS from ${busId} (${userId}): ${msg}`);
+      io.to(`bus-${bid}`).emit('sos-alert', alert);
 
       notifyParentsSOS(alert).catch(e => console.error('Parent SOS notify:', e));
+      notifyParentsWhatsAppSOS(alert).catch(e => console.error('Parent WhatsApp SOS notify:', e));
     });
 
     socket.on('request-my-students', async () => {
-      const assigned = await allQuery('SELECT * FROM students WHERE busId=? AND allowDriverTrack=1', [busId]);
+      const assigned = await allQuery('SELECT * FROM students WHERE busId=? AND allowDriverTrack=1', [bid]);
       socket.emit('my-students', assigned);
       for (const st of activeStudents.values())
-        if (st.busId === busId) socket.emit('student-location-update', st);
+        if (st.busId === bid) socket.emit('student-location-update', st);
     });
 
     socket.on('disconnect', async () => {
-      await stopTrip(busId).catch(() => {});
-      activeBuses.delete(busId);
-      io.to('admins').emit('bus-offline', { busId });
-      io.to('dashboard').emit('bus-offline', { busId });
+      await stopTrip(bid).catch(() => {});
+      activeBuses.delete(bid);
+      io.to('admins').emit('bus-offline', { busId: bid });
+      io.to('dashboard').emit('bus-offline', { busId: bid });
     });
   }
 
-  if (role === 'student' && userId) {
-    getQuery('SELECT * FROM students WHERE id=?', [userId]).then(student => {
+  if (role === 'student' && uid) {
+    getQuery('SELECT * FROM students WHERE id=?', [uid]).then(student => {
       if (student?.busId) {
         socket.join(`bus-${student.busId}`);
         if (activeBuses.has(student.busId)) socket.emit('location-update', activeBuses.get(student.busId));
@@ -1053,11 +1115,13 @@ io.on('connection', socket => {
     });
 
     socket.on('student-location', async pkt => {
-      const s = await getQuery('SELECT * FROM students WHERE id=?', [userId]);
+      const s = await getQuery('SELECT * FROM students WHERE id=?', [uid]);
       if (!s) return;
-      const loc = { studentId: userId, name: s.name, busId: s.busId,
-        lat: Number(pkt.lat), lng: Number(pkt.lng), ts: Date.now() };
-      activeStudents.set(userId, loc);
+      const loc = {
+        studentId: uid, name: s.name, busId: s.busId,
+        lat: safeFloat(pkt.lat), lng: safeFloat(pkt.lng), ts: Date.now()
+      };
+      activeStudents.set(uid, loc);
       if (s.busId) io.to(`bus-${s.busId}`).emit('student-location-update', loc);
       io.to('admins').emit('student-location-update', loc);
       io.to('dashboard').emit('student-location-update', loc);
@@ -1082,6 +1146,26 @@ io.on('connection', socket => {
 });
 
 // ============================================================
+// GRACEFUL SHUTDOWN
+// ============================================================
+async function shutdown(signal) {
+  console.log(`\n🛑 ${signal} received. Stopping trips & closing…`);
+  for (const busId of activeTrips.keys()) {
+    await stopTrip(busId).catch(() => {});
+  }
+  io.close();
+  server.close(() => {
+    db.close(() => {
+      console.log('✅ DB closed. Bye.');
+      process.exit(0);
+    });
+  });
+  setTimeout(() => process.exit(0), 5000);
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
+// ============================================================
 // START
 // ============================================================
 const PORT = process.env.PORT || 3000;
@@ -1089,5 +1173,6 @@ server.listen(PORT, '0.0.0.0', async () => {
   await seedDefaults().catch(e => console.error(e));
   console.log(`Server running on port ${PORT}`);
   console.log(`DB auto-export: ${AUTO_EXPORT_PERCENT}% of ${DB_CAPACITY_MB} MB`);
-  console.log(`Arrival push: ${ARRIVAL_DISTANCE_M}m | Speed limit: ${SPEEDING_THRESHOLD_KMH} km/h | Deviation: ${DEVIATION_THRESHOLD_M}m`);
+  console.log(`Arrival: ${ARRIVAL_DISTANCE_M}m | Speed: ${SPEEDING_THRESHOLD_KMH} km/h | Deviation: ${DEVIATION_THRESHOLD_M}m`);
+  console.log(`Telegram: ${TELEGRAM_BOT_TOKEN ? 'enabled' : 'disabled'} | WhatsApp: ${WHATSAPP_ENABLED ? 'enabled' : 'disabled'}`);
 });

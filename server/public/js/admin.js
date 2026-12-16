@@ -680,6 +680,80 @@ window.removeTelegramLink = async (id) => {
   toast('Parent link removed', 'success');
 };
 
+// ---------- PARENT WHATSAPP LINKS ----------
+async function loadParentWhatsApp() {
+  try {
+    const r = await fetch('/api/parent-whatsapp');
+    if (!r.ok) throw new Error('Endpoint not ready: ' + r.status);
+    const links = await r.json();
+    const el = document.getElementById('whatsapp-list');
+    if (!links.length) {
+      el.innerHTML = '<p style="color:#94a3b8;">No WhatsApp parents linked yet.</p>';
+      return;
+    }
+    el.innerHTML = links.map(l => `
+      <div class="list-item">
+        <div>
+          <div class="name">📱 ${l.parentName || 'Parent'}</div>
+          <div class="meta">Student: ${l.studentId} · Phone: ${l.phoneNumber}</div>
+          <div class="meta">${new Date(l.linkedAt).toLocaleString()}</div>
+        </div>
+        <button class="del-btn" onclick="removeWhatsAppLink(${l.id})">✕</button>
+      </div>
+    `).join('');
+  } catch (e) {
+    console.warn('WhatsApp links load skipped:', e.message);
+  }
+}
+
+window.addWhatsAppParent = () => {
+  openModal(`
+    <h2>Link Parent WhatsApp</h2>
+    <label>Student ID</label>
+    <input type="text" id="wa-student" placeholder="STU-001" />
+    <label>Parent Phone Number</label>
+    <input type="text" id="wa-phone" placeholder="919876543210" />
+    <p style="font-size:0.7rem;color:#94a3b8;margin-top:4px;">
+      International format, digits only (no + or spaces).<br>
+      Example: 919876543210
+    </p>
+    <label>Parent Name</label>
+    <input type="text" id="wa-name" placeholder="Parent name" />
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitWhatsAppParent()">Link</button>
+    </div>
+  `);
+};
+
+window.submitWhatsAppParent = async () => {
+  const studentId = document.getElementById('wa-student').value.trim();
+  const phoneNumber = document.getElementById('wa-phone').value.trim();
+  const parentName = document.getElementById('wa-name').value.trim();
+  if (!studentId || !phoneNumber) return toast('Student ID and phone required', 'error');
+
+  try {
+    const r = await fetch('/api/parent-whatsapp', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ studentId, phoneNumber, parentName })
+    });
+    if (!r.ok) {
+      const err = await r.json();
+      throw new Error(err.error || 'Link failed');
+    }
+    closeModal();
+    await loadParentWhatsApp();
+    toast(`WhatsApp parent linked: ${phoneNumber}`, 'success');
+  } catch (e) { toast('Error: ' + e.message, 'error'); }
+};
+
+window.removeWhatsAppLink = async (id) => {
+  if (!confirm('Remove this WhatsApp parent link?')) return;
+  await fetch(`/api/parent-whatsapp/${id}`, { method: 'DELETE' });
+  loadParentWhatsApp();
+  toast('WhatsApp link removed', 'success');
+};
+
 // ---------- DAILY REPORTS + CSV ----------
 function getSelectedReportDate() {
   const el = document.getElementById('report-date');
@@ -764,7 +838,8 @@ async function refreshDbInfo() {
       <div>🆘 SOS: ${d.counts.sos ?? 0}</div>
       <div>⚠️ Alerts: ${d.counts.systemAlerts ?? 0}</div>
       <div>🔔 Push subs: ${d.counts.pushSubscriptions ?? 0}</div>
-      <div>📱 Telegram links: ${d.counts.parentTelegram ?? 0}</div>`;
+      <div>📱 Telegram links: ${d.counts.parentTelegram ?? 0}</div>
+      <div>📱 WhatsApp links: ${d.counts.parentWhatsapp ?? 0}</div>`;
 
     const expEl = document.getElementById('db-exports');
     if (d.exports && d.exports.length) {
@@ -846,6 +921,7 @@ loadState();
 loadSosAlerts();
 loadSysAlerts();
 loadParentTelegram();
+loadParentWhatsApp();
 refreshDbInfo();
 (function initReports() {
   const el = document.getElementById('report-date');
@@ -856,3 +932,4 @@ setInterval(refreshDbInfo, 15000);
 setInterval(loadSosAlerts, 30000);
 setInterval(loadSysAlerts, 30000);
 setInterval(loadParentTelegram, 30000);
+setInterval(loadParentWhatsApp, 30000);

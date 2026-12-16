@@ -184,6 +184,13 @@
         </div>
 
         <div class="admin-section">
+          <h3>📱 Parent WhatsApp <button class="add-btn" onclick="addWhatsAppParent()">+ Link</button></h3>
+          <div id="whatsapp-list" style="font-size:0.75rem;">
+            <p style="color:#94a3b8;">No WhatsApp parents linked yet.</p>
+          </div>
+        </div>
+
+        <div class="admin-section">
           <h3>🚏 Stops <button class="add-btn" onclick="addStopPrompt()">+ Add</button></h3>
           <select id="stops-bus-select" class="select-box" onchange="renderStops(this.value)"></select>
           <div id="stops-list"></div>
