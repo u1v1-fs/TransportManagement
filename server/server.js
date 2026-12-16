@@ -2,6 +2,7 @@
 const http = require('http');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const sqlite3 = require('sqlite3').verbose();
 const webpush = require('web-push');
 const TelegramBot = require('node-telegram-bot-api');
@@ -33,13 +34,19 @@ const SPEEDING_CONSECUTIVE = 3;
 const ALERT_COOLDOWN_MS = 5 * 60 * 1000;
 
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
-
 const WHATSAPP_TOKEN = process.env.WHATSAPP_TOKEN || '';
 const WHATSAPP_PHONE_NUMBER_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || '';
 const WHATSAPP_SOS_TEMPLATE_NAME = process.env.WHATSAPP_SOS_TEMPLATE_NAME || 'sos_emergency_alert';
 const WHATSAPP_TEMPLATE_LANG = process.env.WHATSAPP_TEMPLATE_LANG || 'en_US';
 const WHATSAPP_API_VERSION = 'v21.0';
 const WHATSAPP_ENABLED = !!(WHATSAPP_TOKEN && WHATSAPP_PHONE_NUMBER_ID);
+
+const MODULE_PREFIX = {
+  DRIVER: 'DRV',
+  STUDENT: 'STU',
+  ADMIN: 'ADM',
+  DASHBOARD: 'DSH'
+};
 
 // ============================================================
 // HELPERS
@@ -140,6 +147,31 @@ db.serialize(() => {
     studentId TEXT, phoneNumber TEXT UNIQUE,
     parentName TEXT, linkedAt INTEGER
   )`);
+  db.run(`CREATE TABLE IF NOT EXISTS activation_keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT UNIQUE,
+    module TEXT,
+    label TEXT,
+    maxDevices INTEGER DEFAULT 1,
+    expiresAt INTEGER,
+    createdAt INTEGER,
+    revoked INTEGER DEFAULT 0,
+    createdBy TEXT DEFAULT 'admin'
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS key_devices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    keyId INTEGER, key TEXT, deviceId TEXT,
+    module TEXT, firstSeen INTEGER, lastSeen INTEGER,
+    UNIQUE(key, deviceId)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    keyId INTEGER, key TEXT, deviceId TEXT,
+    module TEXT, refId TEXT,
+    ip TEXT, userAgent TEXT,
+    loginAt INTEGER, logoutAt INTEGER,
+    active INTEGER DEFAULT 1
+  )`);
 
   // Indexes
   db.run(`CREATE INDEX IF NOT EXISTS idx_locations_bus_ts ON locations(busId, ts)`);
@@ -147,6 +179,8 @@ db.serialize(() => {
   db.run(`CREATE INDEX IF NOT EXISTS idx_sos_ack ON sos_alerts(acknowledged, ts)`);
   db.run(`CREATE INDEX IF NOT EXISTS idx_sys_ack ON system_alerts(acknowledged, ts)`);
   db.run(`CREATE INDEX IF NOT EXISTS idx_stops_bus ON stops(busId, sortOrder)`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_keys_module ON activation_keys(module)`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_sessions_key ON sessions(keyId)`);
 
   // Safe migrations
   db.run(`ALTER TABLE students ADD COLUMN stopId INTEGER`, err => {
@@ -202,35 +236,24 @@ if (TELEGRAM_BOT_TOKEN) {
   telegramBot.onText(/\/start(?:\s+(.+))?/, async (msg, match) => {
     const chatId = String(msg.chat.id);
     const studentId = match[1] ? cleanId(match[1]) : null;
-
     if (!studentId) {
       telegramBot.sendMessage(chatId,
-        '👋 Welcome to School Transport Bot!\n\n' +
-        'To link to your child, send:\n' +
-        '`/start STU-001`\n\n' +
-        '(Replace STU-001 with your child\'s Student ID)',
-        { parse_mode: 'Markdown' }
-      );
+        '👋 Welcome to School Transport Bot!\n\nTo link to your child, send:\n`/start STU-001`\n\n(Replace STU-001 with your child\'s Student ID)',
+        { parse_mode: 'Markdown' });
       return;
     }
-
     const student = await getQuery('SELECT * FROM students WHERE id=?', [studentId]);
-    if (!student) {
-      telegramBot.sendMessage(chatId, `❌ Student ID "${studentId}" not found.`);
-      return;
-    }
+    if (!student) { telegramBot.sendMessage(chatId, `❌ Student ID "${studentId}" not found.`); return; }
 
     await runQuery(
       `INSERT INTO parent_telegram (studentId, chatId, parentName, linkedAt)
        VALUES (?,?,?,?)
        ON CONFLICT(chatId) DO UPDATE SET studentId=excluded.studentId, linkedAt=excluded.linkedAt`,
-      [studentId, chatId, msg.from?.first_name || 'Parent', Date.now()]
-    );
+      [studentId, chatId, msg.from?.first_name || 'Parent', Date.now()]);
 
     telegramBot.sendMessage(chatId,
       `✅ Linked!\nStudent: *${student.name}* (${student.id})\nBus: ${student.busId || '—'}`,
-      { parse_mode: 'Markdown' }
-    );
+      { parse_mode: 'Markdown' });
   });
 
   telegramBot.onText(/\/status/, async (msg) => {
@@ -249,17 +272,12 @@ async function notifyParentsSOS(alert) {
   try {
     const links = await allQuery(
       'SELECT * FROM parent_telegram WHERE studentId IN (SELECT id FROM students WHERE busId=?)',
-      [alert.busId]
-    );
+      [alert.busId]);
     if (!links.length) return;
     const text =
-      `🆘 *SOS EMERGENCY*\n\n` +
-      `🚌 Bus: *${alert.busId}*\n` +
-      `👨‍✈️ Driver: ${alert.driverName || alert.driverId || 'Unknown'}\n` +
-      `📢 ${alert.message}\n` +
-      `📍 ${Number(alert.lat).toFixed(5)}, ${Number(alert.lng).toFixed(5)}\n` +
-      `🕒 ${new Date(alert.ts).toLocaleString()}\n\n` +
-      `Please contact the school immediately.`;
+      `🆘 *SOS EMERGENCY*\n\n🚌 Bus: *${alert.busId}*\n👨‍✈️ Driver: ${alert.driverName || alert.driverId || 'Unknown'}\n` +
+      `📢 ${alert.message}\n📍 ${Number(alert.lat).toFixed(5)}, ${Number(alert.lng).toFixed(5)}\n` +
+      `🕒 ${new Date(alert.ts).toLocaleString()}\n\nPlease contact the school immediately.`;
     for (const link of links) {
       try { await telegramBot.sendMessage(link.chatId, text, { parse_mode: 'Markdown' }); }
       catch (e) { console.error('TG send fail:', e.message); }
@@ -281,26 +299,17 @@ async function sendWhatsAppTemplate(toPhone, templateName, languageCode, bodyPar
       template: {
         name: templateName,
         language: { code: languageCode },
-        components: [
-          {
-            type: 'body',
-            parameters: bodyParams.map(p => ({ type: 'text', text: String(p) }))
-          }
-        ]
+        components: [{ type: 'body', parameters: bodyParams.map(p => ({ type: 'text', text: String(p) })) }]
       }
     };
     const resp = await axios.post(url, payload, {
-      headers: {
-        Authorization: `Bearer ${WHATSAPP_TOKEN}`,
-        'Content-Type': 'application/json'
-      },
+      headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, 'Content-Type': 'application/json' },
       timeout: 10000
     });
     console.log(`📱 WhatsApp sent to ${toPhone}:`, resp.data?.messages?.[0]?.id || 'ok');
     return true;
   } catch (err) {
-    const msg = err.response?.data?.error?.message || err.message;
-    console.error(`WhatsApp send failed for ${toPhone}:`, msg);
+    console.error(`WhatsApp send failed for ${toPhone}:`, err.response?.data?.error?.message || err.message);
     return false;
   }
 }
@@ -310,31 +319,53 @@ async function notifyParentsWhatsAppSOS(alert) {
   try {
     const links = await allQuery(
       'SELECT * FROM parent_whatsapp WHERE studentId IN (SELECT id FROM students WHERE busId=?)',
-      [alert.busId]
-    );
+      [alert.busId]);
     if (!links.length) return;
-
     const params = [
-      alert.busId,
-      alert.driverName || alert.driverId || 'Unknown',
+      alert.busId, alert.driverName || alert.driverId || 'Unknown',
       alert.message || 'Emergency assistance needed!',
-      Number(alert.lat).toFixed(5),
-      Number(alert.lng).toFixed(5),
+      Number(alert.lat).toFixed(5), Number(alert.lng).toFixed(5),
       new Date(alert.ts).toLocaleString()
     ];
-
     for (const link of links) {
-      await sendWhatsAppTemplate(
-        link.phoneNumber,
-        WHATSAPP_SOS_TEMPLATE_NAME,
-        WHATSAPP_TEMPLATE_LANG,
-        params
-      );
+      await sendWhatsAppTemplate(link.phoneNumber, WHATSAPP_SOS_TEMPLATE_NAME, WHATSAPP_TEMPLATE_LANG, params);
     }
     console.log(`📱 WhatsApp SOS sent to ${links.length} parent(s) for ${alert.busId}`);
-  } catch (e) {
-    console.error('notifyParentsWhatsAppSOS error:', e);
+  } catch (e) { console.error('notifyParentsWhatsAppSOS error:', e); }
+}
+
+// ============================================================
+// ACTIVATION KEYS — helpers
+// ============================================================
+function generateKeyString(module) {
+  const prefix = MODULE_PREFIX[module] || 'KEY';
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const chunk = () => {
+    let out = '';
+    for (let i = 0; i < 4; i++) out += alphabet[crypto.randomInt(0, alphabet.length)];
+    return out;
+  };
+  return `${prefix}-${chunk()}-${chunk()}-${chunk()}`;
+}
+
+async function validateKey(key, module, deviceId) {
+  const row = await getQuery('SELECT * FROM activation_keys WHERE key=? AND revoked=0', [key]);
+  if (!row) return { ok: false, reason: 'Key not found or revoked' };
+  if (row.module !== module) return { ok: false, reason: `Key is for ${row.module}, not ${module}` };
+  if (row.expiresAt && Date.now() > row.expiresAt) return { ok: false, reason: 'Key expired' };
+
+  const devices = await allQuery('SELECT * FROM key_devices WHERE key=?', [key]);
+  const known = devices.find(d => d.deviceId === deviceId);
+  if (known) {
+    await runQuery('UPDATE key_devices SET lastSeen=? WHERE id=?', [Date.now(), known.id]);
+    return { ok: true, key: row };
   }
+  if (devices.length >= (row.maxDevices || 1)) {
+    return { ok: false, reason: `Device limit reached (${row.maxDevices}). Ask admin to reset device binding.` };
+  }
+  await runQuery('INSERT INTO key_devices (keyId,key,deviceId,module,firstSeen,lastSeen) VALUES (?,?,?,?,?,?)',
+    [row.id, key, deviceId, module, Date.now(), Date.now()]);
+  return { ok: true, key: row };
 }
 
 // ============================================================
@@ -454,8 +485,7 @@ async function raiseSystemAlert(busId, driverId, driverName, type, message, lat,
   const r = await runQuery(
     `INSERT INTO system_alerts (busId,driverId,driverName,type,message,lat,lng,speed,ts,acknowledged)
      VALUES (?,?,?,?,?,?,?,?,?,0)`,
-    [busId, driverId || null, driverName || driverId || '', type, message, lat, lng, speed || 0, ts]
-  );
+    [busId, driverId || null, driverName || driverId || '', type, message, lat, lng, speed || 0, ts]);
   const alert = await getQuery('SELECT * FROM system_alerts WHERE id=?', [r.id]);
   io.to('admins').emit('system-alert', alert);
   io.to('dashboard').emit('system-alert', alert);
@@ -469,13 +499,10 @@ async function checkSpeeding(busId, driverId, lat, lng, speedKmh) {
     if (count >= SPEEDING_CONSECUTIVE) {
       const driver = await getQuery('SELECT * FROM drivers WHERE id=?', [driverId]);
       await raiseSystemAlert(busId, driverId, driver?.name || driverId, 'SPEEDING',
-        `${busId} exceeding speed limit: ${Math.round(speedKmh)} km/h`,
-        lat, lng, speedKmh);
+        `${busId} exceeding speed limit: ${Math.round(speedKmh)} km/h`, lat, lng, speedKmh);
       speedStreaks.set(busId, 0);
     }
-  } else {
-    speedStreaks.delete(busId);
-  }
+  } else { speedStreaks.delete(busId); }
 }
 
 async function checkRouteDeviation(busId, driverId, lat, lng, speedKmh) {
@@ -489,8 +516,7 @@ async function checkRouteDeviation(busId, driverId, lat, lng, speedKmh) {
   if (minDist > DEVIATION_THRESHOLD_M) {
     const driver = await getQuery('SELECT * FROM drivers WHERE id=?', [driverId]);
     await raiseSystemAlert(busId, driverId, driver?.name || driverId, 'DEVIATION',
-      `${busId} is ${Math.round(minDist)} m from nearest stop`,
-      lat, lng, speedKmh);
+      `${busId} is ${Math.round(minDist)} m from nearest stop`, lat, lng, speedKmh);
   }
 }
 
@@ -499,13 +525,8 @@ async function startTrip(busId, driverId) {
   const startedAt = Date.now();
   const r = await runQuery(
     'INSERT INTO trips (busId,driverId,startedAt,endedAt,distanceM,avgSpeed,maxSpeed,points) VALUES (?,?,?,?,0,0,0,0)',
-    [busId, driverId || null, startedAt, null]
-  );
-  const trip = {
-    tripId: r.id, busId, driverId, startedAt,
-    speeds: [], distanceM: 0, maxSpeed: 0, points: 0,
-    lastLat: null, lastLng: null
-  };
+    [busId, driverId || null, startedAt, null]);
+  const trip = { tripId: r.id, busId, driverId, startedAt, speeds: [], distanceM: 0, maxSpeed: 0, points: 0, lastLat: null, lastLng: null };
   activeTrips.set(busId, trip);
   return trip;
 }
@@ -514,12 +535,10 @@ async function stopTrip(busId) {
   const trip = activeTrips.get(busId);
   if (!trip) return null;
   const endedAt = Date.now();
-  const avgSpeed = trip.speeds.length
-    ? trip.speeds.reduce((a, b) => a + b, 0) / trip.speeds.length : 0;
+  const avgSpeed = trip.speeds.length ? trip.speeds.reduce((a, b) => a + b, 0) / trip.speeds.length : 0;
   await runQuery(
     'UPDATE trips SET endedAt=?, distanceM=?, avgSpeed=?, maxSpeed=?, points=? WHERE id=?',
-    [endedAt, trip.distanceM, avgSpeed, trip.maxSpeed, trip.points, trip.tripId]
-  );
+    [endedAt, trip.distanceM, avgSpeed, trip.maxSpeed, trip.points, trip.tripId]);
   activeTrips.delete(busId);
   return { tripId: trip.tripId, busId, endedAt };
 }
@@ -532,7 +551,7 @@ async function exportAndCleanup(reason = 'manual') {
   const filename = `export-${ts}.json`;
   const filePath = path.join(EXPORT_DIR, filename);
 
-  const [drivers, buses, students, stops, trips, locations, sos, subs, sysAlerts, parentTg, parentWa] = await Promise.all([
+  const [drivers, buses, students, stops, trips, locations, sos, subs, sysAlerts, parentTg, parentWa, keys, sessions] = await Promise.all([
     allQuery('SELECT * FROM drivers'),
     allQuery('SELECT * FROM buses'),
     allQuery('SELECT * FROM students'),
@@ -543,7 +562,9 @@ async function exportAndCleanup(reason = 'manual') {
     allQuery('SELECT studentId,busId,endpoint,p256dh,auth,ts FROM push_subscriptions'),
     allQuery('SELECT * FROM system_alerts'),
     allQuery('SELECT * FROM parent_telegram'),
-    allQuery('SELECT * FROM parent_whatsapp')
+    allQuery('SELECT * FROM parent_whatsapp'),
+    allQuery('SELECT * FROM activation_keys'),
+    allQuery('SELECT * FROM sessions')
   ]);
 
   const payload = {
@@ -555,12 +576,13 @@ async function exportAndCleanup(reason = 'manual') {
       stops: stops.length, trips: trips.length, locations: locations.length,
       sos: sos.length, pushSubscriptions: subs.length,
       systemAlerts: sysAlerts.length, parentTelegram: parentTg.length,
-      parentWhatsapp: parentWa.length
+      parentWhatsapp: parentWa.length, activationKeys: keys.length, sessions: sessions.length
     },
     data: {
       drivers, buses, students, stops, trips, locations,
       sos_alerts: sos, push_subscriptions: subs,
-      system_alerts: sysAlerts, parent_telegram: parentTg, parent_whatsapp: parentWa
+      system_alerts: sysAlerts, parent_telegram: parentTg, parent_whatsapp: parentWa,
+      activation_keys: keys, sessions
     }
   };
   fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf-8');
@@ -591,7 +613,7 @@ function scheduleAutoExportCheck() {
 // ============================================================
 app.get('/api/db/info', async (_req, res) => {
   try {
-    const [d, b, s, st, tr, lo, so, ps, sa, pt, pw] = await Promise.all([
+    const [d, b, s, st, tr, lo, so, ps, sa, pt, pw, ak, ses] = await Promise.all([
       getQuery('SELECT COUNT(*) AS c FROM drivers'),
       getQuery('SELECT COUNT(*) AS c FROM buses'),
       getQuery('SELECT COUNT(*) AS c FROM students'),
@@ -602,7 +624,9 @@ app.get('/api/db/info', async (_req, res) => {
       getQuery('SELECT COUNT(*) AS c FROM push_subscriptions'),
       getQuery('SELECT COUNT(*) AS c FROM system_alerts'),
       getQuery('SELECT COUNT(*) AS c FROM parent_telegram'),
-      getQuery('SELECT COUNT(*) AS c FROM parent_whatsapp')
+      getQuery('SELECT COUNT(*) AS c FROM parent_whatsapp'),
+      getQuery('SELECT COUNT(*) AS c FROM activation_keys'),
+      getQuery('SELECT COUNT(*) AS c FROM sessions')
     ]);
     const size = getDbSizeBytes();
     const cap = DB_CAPACITY_MB * 1024 * 1024;
@@ -624,7 +648,8 @@ app.get('/api/db/info', async (_req, res) => {
       counts: {
         drivers: d.c, buses: b.c, students: s.c, stops: st.c,
         trips: tr.c, locations: lo.c, sos: so.c, pushSubscriptions: ps.c,
-        systemAlerts: sa.c, parentTelegram: pt.c, parentWhatsapp: pw.c
+        systemAlerts: sa.c, parentTelegram: pt.c, parentWhatsapp: pw.c,
+        activationKeys: ak.c, sessions: ses.c
       },
       exports
     });
@@ -639,6 +664,90 @@ app.post('/api/db/export', async (_req, res) => {
 app.use('/exports', express.static(EXPORT_DIR));
 
 // ============================================================
+// ACTIVATION KEY API
+// ============================================================
+app.post('/api/keys/generate', async (req, res) => {
+  try {
+    const module = String(req.body.module || '').toUpperCase();
+    if (!MODULE_PREFIX[module]) return res.status(400).json({ error: 'module must be DRIVER/STUDENT/ADMIN/DASHBOARD' });
+    const label = String(req.body.label || '').slice(0, 120);
+    const maxDevices = Math.max(1, Number(req.body.maxDevices || 1));
+    const days = Number(req.body.expiryDays || 0);
+    const expiresAt = days > 0 ? Date.now() + days * 24 * 60 * 60 * 1000 : 0;
+
+    let key = generateKeyString(module);
+    let exists = await getQuery('SELECT id FROM activation_keys WHERE key=?', [key]);
+    while (exists) {
+      key = generateKeyString(module);
+      exists = await getQuery('SELECT id FROM activation_keys WHERE key=?', [key]);
+    }
+
+    const r = await runQuery(
+      'INSERT INTO activation_keys (key,module,label,maxDevices,expiresAt,createdAt,createdBy) VALUES (?,?,?,?,?,?,?)',
+      [key, module, label, maxDevices, expiresAt, Date.now(), 'admin']);
+    res.json({ id: r.id, key, module, label, maxDevices, expiresAt });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/keys', async (_req, res) => {
+  try {
+    const rows = await allQuery('SELECT * FROM activation_keys ORDER BY createdAt DESC');
+    const devices = await allQuery('SELECT * FROM key_devices ORDER BY lastSeen DESC');
+    const byKey = {};
+    for (const d of devices) (byKey[d.key] = byKey[d.key] || []).push(d);
+    res.json(rows.map(r => ({ ...r, devices: byKey[r.key] || [] })));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/keys/:id/revoke', async (req, res) => {
+  await runQuery('UPDATE activation_keys SET revoked=1 WHERE id=?', [req.params.id]);
+  await runQuery('UPDATE sessions SET active=0, logoutAt=? WHERE keyId=? AND active=1', [Date.now(), req.params.id]);
+  res.json({ ok: true });
+});
+
+app.delete('/api/keys/:id', async (req, res) => {
+  await runQuery('DELETE FROM key_devices WHERE keyId=?', [req.params.id]);
+  await runQuery('DELETE FROM activation_keys WHERE id=?', [req.params.id]);
+  res.json({ ok: true });
+});
+
+app.post('/api/keys/:id/reset-devices', async (req, res) => {
+  await runQuery('DELETE FROM key_devices WHERE keyId=?', [req.params.id]);
+  res.json({ ok: true });
+});
+
+app.post('/api/keys/activate', async (req, res) => {
+  if (!rateLimit('activate:' + req.ip, 20)) return res.status(429).json({ error: 'Too many attempts' });
+  const { key, module, deviceId } = req.body;
+  if (!key || !module || !deviceId) return res.status(400).json({ error: 'key, module, deviceId required' });
+  const result = await validateKey(String(key).trim().toUpperCase(), String(module).toUpperCase(), deviceId);
+  if (!result.ok) return res.status(403).json({ error: result.reason });
+
+  const s = await runQuery(
+    `INSERT INTO sessions (keyId,key,deviceId,module,ip,userAgent,loginAt,active)
+     VALUES (?,?,?,?,?,?,?,1)`,
+    [result.key.id, result.key.key, deviceId, module,
+     req.ip || '', String(req.headers['user-agent'] || '').slice(0, 200), Date.now()]);
+  res.json({ ok: true, sessionId: s.id, keyId: result.key.id, expiresAt: result.key.expiresAt });
+});
+
+app.post('/api/keys/logout', async (req, res) => {
+  const { sessionId } = req.body;
+  if (sessionId) await runQuery('UPDATE sessions SET active=0, logoutAt=? WHERE id=?', [Date.now(), sessionId]);
+  res.json({ ok: true });
+});
+
+app.get('/api/sessions', async (_req, res) => {
+  try { res.json(await allQuery('SELECT * FROM sessions ORDER BY loginAt DESC LIMIT 200')); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/sessions/:id/force-logout', async (req, res) => {
+  await runQuery('UPDATE sessions SET active=0, logoutAt=? WHERE id=?', [Date.now(), req.params.id]);
+  res.json({ ok: true });
+});
+
+// ============================================================
 // PUSH API
 // ============================================================
 app.get('/api/push/vapid-public-key', (_req, res) => res.json({ publicKey: vapidPublicKey }));
@@ -647,19 +756,15 @@ app.post('/api/push/subscribe', async (req, res) => {
   if (!rateLimit('push:' + req.ip, 10)) return res.status(429).json({ error: 'Too many requests' });
   try {
     const { studentId, busId, subscription } = req.body;
-    if (!studentId || !busId || !subscription?.endpoint) {
-      return res.status(400).json({ error: 'studentId, busId, subscription required' });
-    }
+    if (!studentId || !busId || !subscription?.endpoint) return res.status(400).json({ error: 'studentId, busId, subscription required' });
     const { endpoint, keys } = subscription;
     if (!keys?.p256dh || !keys?.auth) return res.status(400).json({ error: 'keys required' });
 
     await runQuery(
       `INSERT INTO push_subscriptions (studentId,busId,endpoint,p256dh,auth,ts)
        VALUES (?,?,?,?,?,?)
-       ON CONFLICT(endpoint) DO UPDATE SET
-         studentId=excluded.studentId, busId=excluded.busId, ts=excluded.ts`,
-      [cleanId(studentId), cleanId(busId), endpoint, keys.p256dh, keys.auth, Date.now()]
-    );
+       ON CONFLICT(endpoint) DO UPDATE SET studentId=excluded.studentId, busId=excluded.busId, ts=excluded.ts`,
+      [cleanId(studentId), cleanId(busId), endpoint, keys.p256dh, keys.auth, Date.now()]);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -678,11 +783,7 @@ app.get('/api/push/test', async (req, res) => {
     : await allQuery('SELECT * FROM push_subscriptions');
   let sent = 0;
   for (const sub of subs) {
-    if (await sendPushToSub(sub, {
-      title: '🔔 Test Notification',
-      body: 'Push notifications are working!',
-      icon: '/icon-192.png'
-    })) sent++;
+    if (await sendPushToSub(sub, { title: '🔔 Test Notification', body: 'Push notifications are working!', icon: '/icon-192.png' })) sent++;
   }
   res.json({ ok: true, subscriptions: subs.length, sent });
 });
@@ -700,8 +801,7 @@ app.get('/api/sos', async (_req, res) => {
 });
 app.post('/api/sos/:id/ack', async (req, res) => {
   try {
-    await runQuery('UPDATE sos_alerts SET acknowledged=1, acknowledgedAt=? WHERE id=?',
-      [Date.now(), req.params.id]);
+    await runQuery('UPDATE sos_alerts SET acknowledged=1, acknowledgedAt=? WHERE id=?', [Date.now(), req.params.id]);
     const updated = await getQuery('SELECT * FROM sos_alerts WHERE id=?', [req.params.id]);
     io.to('admins').emit('sos-acknowledged', updated);
     io.to('dashboard').emit('sos-acknowledged', updated);
@@ -723,8 +823,7 @@ app.get('/api/alerts', async (_req, res) => {
 });
 app.post('/api/alerts/:id/ack', async (req, res) => {
   try {
-    await runQuery('UPDATE system_alerts SET acknowledged=1, acknowledgedAt=? WHERE id=?',
-      [Date.now(), req.params.id]);
+    await runQuery('UPDATE system_alerts SET acknowledged=1, acknowledgedAt=? WHERE id=?', [Date.now(), req.params.id]);
     const updated = await getQuery('SELECT * FROM system_alerts WHERE id=?', [req.params.id]);
     io.to('admins').emit('system-alert-acknowledged', updated);
     io.to('dashboard').emit('system-alert-acknowledged', updated);
@@ -739,9 +838,8 @@ app.get('/api/trips', async (req, res) => {
   const date = req.query.date || new Date().toISOString().slice(0, 10);
   const start = new Date(date + 'T00:00:00').getTime();
   const end   = new Date(date + 'T23:59:59.999').getTime();
-  try {
-    res.json({ date, trips: await allQuery('SELECT * FROM trips WHERE startedAt BETWEEN ? AND ? ORDER BY startedAt ASC', [start, end]) });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  try { res.json({ date, trips: await allQuery('SELECT * FROM trips WHERE startedAt BETWEEN ? AND ? ORDER BY startedAt ASC', [start, end]) }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.get('/api/reports/daily', async (req, res) => {
@@ -831,8 +929,7 @@ app.post('/api/students', async (req, res) => {
     `INSERT INTO students (id,name,busId,allowDriverTrack,stopId) VALUES (?,?,?,?,?)
      ON CONFLICT(id) DO UPDATE SET name=excluded.name, busId=excluded.busId,
        allowDriverTrack=excluded.allowDriverTrack, stopId=excluded.stopId`,
-    [id, name, busId, allow ? 1 : 0, stopId]
-  );
+    [id, name, busId, allow ? 1 : 0, stopId]);
   const row = await getQuery('SELECT * FROM students WHERE id=?', [id]);
   res.json({ ...row, allowDriverTrack: !!row.allowDriverTrack });
 });
@@ -863,20 +960,36 @@ app.delete('/api/buses/:id', async (req, res) => {
 
 app.post('/api/login', async (req, res) => {
   if (!rateLimit('login:' + req.ip, 30)) return res.status(429).json({ error: 'Too many attempts' });
-  const { role, id } = req.body;
+  const { role, id, key, deviceId } = req.body;
+
   if (role === 'admin')     return res.json({ ok: true, profile: { role: 'admin', id: 'admin' } });
   if (role === 'dashboard') return res.json({ ok: true, profile: { role: 'dashboard', id: 'dashboard' } });
+
+  if (!key || !deviceId) return res.status(403).json({ error: 'Activation key + deviceId required' });
+
+  const moduleName = role === 'driver' ? 'DRIVER' : role === 'student' ? 'STUDENT' : null;
+  if (!moduleName) return res.status(400).json({ error: 'unknown role' });
+
+  const valid = await validateKey(String(key).trim().toUpperCase(), moduleName, deviceId);
+  if (!valid.ok) return res.status(403).json({ error: valid.reason });
+
+  const sess = await runQuery(
+    `INSERT INTO sessions (keyId,key,deviceId,module,refId,ip,userAgent,loginAt,active)
+     VALUES (?,?,?,?,?,?,?,?,1)`,
+    [valid.key.id, valid.key.key, deviceId, moduleName, cleanId(id),
+     req.ip || '', String(req.headers['user-agent'] || '').slice(0, 200), Date.now()]);
+
   if (role === 'driver') {
     const d = await getQuery('SELECT * FROM drivers WHERE id=?', [cleanId(id)]);
     if (!d) return res.status(404).json({ error: 'Driver ID not found' });
-    return res.json({ ok: true, profile: { role: 'driver', ...d } });
+    return res.json({ ok: true, profile: { role: 'driver', ...d, keyId: valid.key.id, key: valid.key.key, sessionId: sess.id, expiresAt: valid.key.expiresAt } });
   }
   if (role === 'student') {
     const s = await getQuery('SELECT * FROM students WHERE id=?', [cleanId(id)]);
     if (!s) return res.status(404).json({ error: 'Student ID not found' });
     let homeStop = null;
     if (s.stopId) homeStop = await getQuery('SELECT * FROM stops WHERE id=?', [s.stopId]);
-    return res.json({ ok: true, profile: { role: 'student', ...s, allowDriverTrack: !!s.allowDriverTrack, homeStop } });
+    return res.json({ ok: true, profile: { role: 'student', ...s, allowDriverTrack: !!s.allowDriverTrack, homeStop, keyId: valid.key.id, key: valid.key.key, sessionId: sess.id, expiresAt: valid.key.expiresAt } });
   }
   res.status(400).json({ error: 'unknown role' });
 });
@@ -895,8 +1008,7 @@ app.post('/api/stops', async (req, res) => {
   const sortOrder = Number(req.body.sortOrder) || 0;
   if (!busId || !name) return res.status(400).json({ error: 'busId and name required' });
   if (!lat || !lng) return res.status(400).json({ error: 'valid lat, lng required' });
-  const r = await runQuery('INSERT INTO stops (busId,name,lat,lng,sortOrder) VALUES (?,?,?,?,?)',
-    [busId, name, lat, lng, sortOrder]);
+  const r = await runQuery('INSERT INTO stops (busId,name,lat,lng,sortOrder) VALUES (?,?,?,?,?)', [busId, name, lat, lng, sortOrder]);
   res.json({ id: r.id, busId, name, lat, lng, sortOrder });
 });
 app.delete('/api/stops/:id', async (req, res) => {
@@ -940,11 +1052,8 @@ app.get('/api/eta/student/:studentId', async (req, res) => {
     const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${current.lng},${current.lat};${stop.lng},${stop.lat}?overview=false`);
     const j = await r.json();
     const rt = j.routes?.[0];
-    res.json({
-      stop, live: true, busId: s.busId,
-      distance_m: rt?.distance ?? null, eta_seconds: rt?.duration ?? null,
-      from: { lat: current.lat, lng: current.lng }
-    });
+    res.json({ stop, live: true, busId: s.busId, distance_m: rt?.distance ?? null, eta_seconds: rt?.duration ?? null,
+      from: { lat: current.lat, lng: current.lng } });
   } catch (e) { res.status(502).json({ error: 'OSRM failed' }); }
 });
 
@@ -977,7 +1086,7 @@ app.get('/api/history/:busId', async (req, res) => {
 });
 
 // ============================================================
-// PARENT TELEGRAM
+// PARENT TELEGRAM + WHATSAPP
 // ============================================================
 app.get('/api/parent-telegram', async (_req, res) => {
   try { res.json(await allQuery('SELECT * FROM parent_telegram ORDER BY linkedAt DESC')); }
@@ -988,14 +1097,10 @@ app.delete('/api/parent-telegram/:id', async (req, res) => {
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ============================================================
-// PARENT WHATSAPP
-// ============================================================
 app.get('/api/parent-whatsapp', async (_req, res) => {
   try { res.json(await allQuery('SELECT * FROM parent_whatsapp ORDER BY linkedAt DESC')); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
-
 app.post('/api/parent-whatsapp', async (req, res) => {
   try {
     const { studentId, phoneNumber, parentName } = req.body;
@@ -1007,12 +1112,10 @@ app.post('/api/parent-whatsapp', async (req, res) => {
       `INSERT INTO parent_whatsapp (studentId, phoneNumber, parentName, linkedAt)
        VALUES (?,?,?,?)
        ON CONFLICT(phoneNumber) DO UPDATE SET studentId=excluded.studentId, parentName=excluded.parentName, linkedAt=excluded.linkedAt`,
-      [cleanId(studentId), cleaned, String(parentName || 'Parent').slice(0, 80), Date.now()]
-    );
+      [cleanId(studentId), cleaned, String(parentName || 'Parent').slice(0, 80), Date.now()]);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-
 app.delete('/api/parent-whatsapp/:id', async (req, res) => {
   try { await runQuery('DELETE FROM parent_whatsapp WHERE id=?', [req.params.id]); res.json({ ok: true }); }
   catch (e) { res.status(500).json({ error: e.message }); }
@@ -1022,9 +1125,18 @@ app.delete('/api/parent-whatsapp/:id', async (req, res) => {
 // SOCKET.IO
 // ============================================================
 io.on('connection', socket => {
-  const { role, userId, busId } = socket.handshake.query;
+  const { role, userId, busId, key, deviceId } = socket.handshake.query;
   const uid = cleanId(userId);
   const bid = cleanId(busId);
+
+  // Enforce activation key for driver/student on socket connect
+  if (role === 'driver' || role === 'student') {
+    if (!key || !deviceId) { socket.disconnect(true); return; }
+    const moduleName = role === 'driver' ? 'DRIVER' : 'STUDENT';
+    validateKey(String(key).toUpperCase(), moduleName, String(deviceId)).then(v => {
+      if (!v.ok) socket.disconnect(true);
+    });
+  }
 
   if (role === 'driver' && bid) {
     socket.join(`bus-${bid}`);
@@ -1035,11 +1147,7 @@ io.on('connection', socket => {
       const lat = safeFloat(pkt.lat);
       const lng = safeFloat(pkt.lng);
       if (!lat && !lng) return;
-      const loc = {
-        busId: bid, driverId: uid, lat, lng,
-        speed: safeFloat(pkt.speed), heading: safeFloat(pkt.heading),
-        ts: Date.now()
-      };
+      const loc = { busId: bid, driverId: uid, lat, lng, speed: safeFloat(pkt.speed), heading: safeFloat(pkt.heading), ts: Date.now() };
       activeBuses.set(bid, loc);
       io.to(`bus-${bid}`).emit('location-update', loc);
       io.to('admins').emit('fleet-location', loc);
@@ -1080,8 +1188,7 @@ io.on('connection', socket => {
       const r = await runQuery(
         `INSERT INTO sos_alerts (busId,driverId,driverName,lat,lng,message,ts,acknowledged)
          VALUES (?,?,?,?,?,?,?,0)`,
-        [bid, uid, driver?.name || uid, lat, lng, msg, ts]
-      );
+        [bid, uid, driver?.name || uid, lat, lng, msg, ts]);
       const alert = await getQuery('SELECT * FROM sos_alerts WHERE id=?', [r.id]);
       io.to('admins').emit('sos-alert', alert);
       io.to('dashboard').emit('sos-alert', alert);
@@ -1117,10 +1224,7 @@ io.on('connection', socket => {
     socket.on('student-location', async pkt => {
       const s = await getQuery('SELECT * FROM students WHERE id=?', [uid]);
       if (!s) return;
-      const loc = {
-        studentId: uid, name: s.name, busId: s.busId,
-        lat: safeFloat(pkt.lat), lng: safeFloat(pkt.lng), ts: Date.now()
-      };
+      const loc = { studentId: uid, name: s.name, busId: s.busId, lat: safeFloat(pkt.lat), lng: safeFloat(pkt.lng), ts: Date.now() };
       activeStudents.set(uid, loc);
       if (s.busId) io.to(`bus-${s.busId}`).emit('student-location-update', loc);
       io.to('admins').emit('student-location-update', loc);

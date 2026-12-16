@@ -19,6 +19,16 @@ function getLastId(role) {
   return localStorage.getItem(`last_id_${role}`) || '';
 }
 
+// Stable device ID per browser
+function getDeviceId() {
+  let id = localStorage.getItem('transport_device_id');
+  if (!id) {
+    id = 'dev-' + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
+    localStorage.setItem('transport_device_id', id);
+  }
+  return id;
+}
+
 function requireAuth(role) {
   const p = getProfile();
   if (!p || p.role !== role) {
@@ -29,30 +39,41 @@ function requireAuth(role) {
 }
 
 function addLogoutButton() {
-  const topbar = document.querySelector('.topbar');
+  const topbar = document.querySelector('.topbar') || document.querySelector('.s-topbar');
   if (!topbar) return;
   const btn = document.createElement('button');
   btn.textContent = 'Logout';
   btn.className = 'btn ghost';
   btn.style.marginLeft = '12px';
-  btn.onclick = () => {
+  btn.onclick = async () => {
+    try {
+      const p = getProfile();
+      if (p?.sessionId) {
+        await fetch('/api/keys/logout', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId: p.sessionId })
+        });
+      }
+    } catch {}
     clearProfile();
     window.location.href = 'index.html';
   };
   topbar.appendChild(btn);
 }
 
-async function login(role, id) {
+async function login(role, id, key) {
+  const body = { role, id, deviceId: getDeviceId() };
+  if (key) body.key = key;
   const res = await fetch('/api/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ role, id })
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
   });
   if (!res.ok) {
     const err = await res.json();
     throw new Error(err.error || 'Login failed');
   }
   const data = await res.json();
+  data.profile.deviceId = getDeviceId();
   saveProfile(data.profile);
   return data.profile;
 }

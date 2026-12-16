@@ -7,6 +7,9 @@ function connectSocket(role, userId, busId) {
   const params = { role };
   if (userId) params.userId = userId;
   if (busId)  params.busId  = busId;
+  const p = getProfile();
+  if (p?.key) params.key = p.key;
+  params.deviceId = getDeviceId();
 
   return io(SERVER_URL, {
     query: params,
@@ -37,7 +40,6 @@ function makeBusIcon() {
   });
 }
 
-// Global unhandled rejection guard
 window.addEventListener('unhandledrejection', (e) => {
   console.warn('Unhandled promise rejection:', e.reason);
 });

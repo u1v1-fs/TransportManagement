@@ -7,11 +7,9 @@
   <link rel="stylesheet" href="css/style.css" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon-192.png" type="image/png" />
-  <meta name="theme-color" content="#1e293b" />
+  <meta name="theme-color" content="#0f172a" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="School Bus" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <style>
     .login-box { margin: 16px 0 10px; text-align: left; }
@@ -39,13 +37,22 @@
       cursor: pointer; font-size: 0.72rem; font-weight: 600;
     }
     .logout-link:hover { background: #0c4a6e; }
+    .activation-box {
+      margin: 14px 0 0;
+      padding: 16px;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      background: #0f172a;
+      text-align: left;
+    }
+    .activation-box h3 { font-size: 0.85rem; margin-bottom: 10px; color: #e2e8f0; }
   </style>
 </head>
 <body class="landing">
   <div class="landing-card">
     <img src="/icon-192.png" alt="U1V1 Logo" class="brand-logo" />
     <h1>🚌 School Transport System</h1>
-    <p>Enter username to continue:</p>
+    <p>Enter your details to continue:</p>
 
     <div class="login-box" id="login-box">
       <label for="username">Username</label>
@@ -68,6 +75,25 @@
       <span id="user-badge-text"></span>
       <button class="logout-link" onclick="switchUser()">🔄 Switch User</button>
     </div>
+
+    <!-- Activation key modal -->
+    <div id="activation-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.7);align-items:center;justify-content:center;z-index:10000;padding:20px;">
+      <div style="background:#1e293b;border:1px solid #334155;border-radius:14px;padding:22px;max-width:400px;width:100%;">
+        <h2 style="font-size:1rem;margin-bottom:12px;" id="act-title">Activation Required</h2>
+        <div class="activation-box">
+          <h3 id="act-module-label">Module</h3>
+          <label style="display:block;font-size:0.72rem;color:#94a3b8;margin-bottom:4px;">Your ID</label>
+          <input type="text" id="act-id" style="width:100%;padding:9px 11px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#e2e8f0;margin-bottom:10px;" />
+          <label style="display:block;font-size:0.72rem;color:#94a3b8;margin-bottom:4px;">Activation Key</label>
+          <input type="text" id="act-key" placeholder="DRV-XXXX-XXXX-XXXX" style="width:100%;padding:9px 11px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#e2e8f0;text-transform:uppercase;" />
+          <p id="act-error" style="color:#f87171;font-size:0.75rem;margin-top:8px;min-height:18px;"></p>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:16px;">
+          <button class="btn ghost" style="flex:1" onclick="closeActivation()">Cancel</button>
+          <button class="btn" style="flex:1" onclick="submitActivation()">Activate</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script src="js/auth.js"></script>
@@ -77,6 +103,8 @@
     function isPowerUser(u) {
       return (u || '').trim().toLowerCase() === POWER_USER.toLowerCase();
     }
+
+    let pendingActivation = null;
 
     function showPortals(username) {
       document.getElementById('portal-grid').classList.add('visible');
@@ -124,8 +152,7 @@
     }
 
     async function quickLogin(role, id) {
-      try { await login(role, id); window.location.href = role + '.html'; }
-      catch (e) { alert(e.message); }
+      openActivation(role, id);
     }
 
     async function go(role) {
@@ -141,8 +168,39 @@
       const lastId = getLastId(role);
       const id = prompt(`Enter your ${role === 'driver' ? 'Driver ID' : 'Student ID'}:`, lastId);
       if (!id) return;
-      try { await login(role, id.trim()); window.location.href = role + '.html'; }
-      catch (e) { alert(e.message); }
+      openActivation(role, id.trim());
+    }
+
+    function openActivation(role, id) {
+      pendingActivation = { role, id };
+      document.getElementById('act-title').textContent = `${role === 'driver' ? 'Driver' : 'Student'} Activation`;
+      document.getElementById('act-module-label').textContent = role === 'driver' ? '🚐 DRIVER MODULE' : '🎒 STUDENT MODULE';
+      document.getElementById('act-id').value = id;
+      document.getElementById('act-key').value = '';
+      document.getElementById('act-error').textContent = '';
+      document.getElementById('activation-modal').style.display = 'flex';
+      document.getElementById('act-key').focus();
+    }
+
+    function closeActivation() {
+      pendingActivation = null;
+      document.getElementById('activation-modal').style.display = 'none';
+    }
+
+    async function submitActivation() {
+      if (!pendingActivation) return;
+      const { role } = pendingActivation;
+      const id = document.getElementById('act-id').value.trim();
+      const key = document.getElementById('act-key').value.trim().toUpperCase();
+      const errEl = document.getElementById('act-error');
+      if (!id || !key) { errEl.textContent = 'ID and key required'; return; }
+      try {
+        await login(role, id, key);
+        document.getElementById('activation-modal').style.display = 'none';
+        window.location.href = role + '.html';
+      } catch (e) {
+        errEl.textContent = e.message;
+      }
     }
 
     document.getElementById('login-submit').onclick = handleContinue;
