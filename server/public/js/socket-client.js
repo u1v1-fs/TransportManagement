@@ -13,6 +13,8 @@ function connectSocket(role, userId, busId) {
     transports: ['polling', 'websocket'],
     reconnection: true,
     reconnectionDelay: 1000,
+    reconnectionDelayMax: 10000,
+    randomizationFactor: 0.5,
     reconnectionAttempts: Infinity,
     timeout: 20000
   });
@@ -23,7 +25,7 @@ function setConnectionUI(connected) {
   const text = document.getElementById('conn-text');
   if (!dot || !text) return;
   dot.classList.toggle('online', connected);
-  text.textContent = connected ? 'Live' : 'Disconnected';
+  text.textContent = connected ? 'Live' : 'Offline — retrying…';
 }
 
 function makeBusIcon() {
@@ -34,3 +36,8 @@ function makeBusIcon() {
     iconAnchor: [15, 15]
   });
 }
+
+// Global unhandled rejection guard
+window.addEventListener('unhandledrejection', (e) => {
+  console.warn('Unhandled promise rejection:', e.reason);
+});

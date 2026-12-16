@@ -109,6 +109,10 @@
       from { background: #78350f; }
       to   { background: #d97706; }
     }
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
   </style>
 </head>
 <body>
@@ -143,16 +147,22 @@
       <aside class="sidebar">
         <div class="admin-section">
           <h3>🚐 Drivers <button class="add-btn" onclick="addDriver()">+ Add</button></h3>
+          <input type="text" id="search-drivers" class="select-box" placeholder="🔍 Search drivers…"
+                 oninput="renderDrivers(masterState.drivers)" />
           <div id="drivers-list"></div>
         </div>
 
         <div class="admin-section">
           <h3>🚌 Buses <button class="add-btn" onclick="addBus()">+ Add</button></h3>
+          <input type="text" id="search-buses" class="select-box" placeholder="🔍 Search buses…"
+                 oninput="renderBuses(masterState.buses)" />
           <div id="buses-list"></div>
         </div>
 
         <div class="admin-section">
           <h3>🎒 Students <button class="add-btn" onclick="addStudent()">+ Add</button></h3>
+          <input type="text" id="search-students" class="select-box" placeholder="🔍 Search students…"
+                 oninput="renderStudents(masterState.students)" />
           <div id="students-list"></div>
         </div>
 

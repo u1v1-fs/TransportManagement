@@ -21,6 +21,25 @@ let watchId   = null;
 let socket    = null;
 const studentMarkers = new Map();
 
+// ---- Wake Lock (keeps screen on while driving) ----
+let wakeLock = null;
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    }
+  } catch (e) { /* ignore */ }
+}
+function releaseWakeLock() {
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+}
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && watchId !== null && !wakeLock) {
+    await requestWakeLock();
+  }
+});
+
 function initSocket() {
   socket = connectSocket('driver', DRIVER_ID, BUS_ID);
 
@@ -79,9 +98,11 @@ function initSocket() {
 
 function startTrip() {
   if (!socket || !socket.connected) return window.alert('Not connected yet.');
+  if (watchId !== null) return; // already running
   document.getElementById('start-btn').disabled = true;
   document.getElementById('stop-btn').disabled  = false;
   document.getElementById('status-banner').textContent = '🟢 Trip active — broadcasting GPS';
+  requestWakeLock();
   socket.emit('trip-start');
   beginGPS();
 }
@@ -96,11 +117,12 @@ function beginGPS() {
 
   watchId = navigator.geolocation.watchPosition(
     pos => {
-      const { latitude, longitude, speed, heading } = pos.coords;
+      const { latitude, longitude, speed, heading, accuracy } = pos.coords;
       const kmh = speed ? speed * 3.6 : 0;
 
       document.getElementById('speed').textContent    = kmh.toFixed(0) + ' km/h';
-      document.getElementById('last-gps').textContent = new Date().toLocaleTimeString();
+      document.getElementById('last-gps').textContent = new Date().toLocaleTimeString() +
+        (accuracy ? ` (±${Math.round(accuracy)}m)` : '');
 
       const ll = [latitude, longitude];
       if (!busMarker) {
@@ -135,6 +157,7 @@ function stopTrip() {
     navigator.geolocation.clearWatch(watchId);
     watchId = null;
   }
+  releaseWakeLock();
   document.getElementById('status-banner').className   = 'status-banner off';
   document.getElementById('status-banner').textContent = '⚪ Trip stopped';
   document.getElementById('start-btn').disabled = false;

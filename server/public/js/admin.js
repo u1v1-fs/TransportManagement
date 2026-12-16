@@ -21,6 +21,22 @@ let pickMode = false, pickedCoords = null;
 let sosAlerts = [];
 let sysAlerts = [];
 
+// ---- Toast helper ----
+function toast(msg, type = 'info') {
+  const t = document.createElement('div');
+  t.textContent = msg;
+  t.style.cssText = `
+    position: fixed; bottom: 20px; right: 20px; z-index: 10000;
+    background: ${type === 'error' ? '#7f1d1d' : type === 'success' ? '#14532d' : '#1e293b'};
+    color: #fff; padding: 12px 18px; border-radius: 8px;
+    border: 1px solid ${type === 'error' ? '#ef4444' : type === 'success' ? '#22c55e' : '#475569'};
+    font-size: 0.85rem; box-shadow: 0 6px 20px rgba(0,0,0,0.4);
+    animation: fadeSlideUp 0.3s ease;
+  `;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3000);
+}
+
 const socket = connectSocket('admin');
 socket.on('connect', () => {
   setConnectionUI(true);
@@ -33,49 +49,71 @@ socket.on('disconnect', () => setConnectionUI(false));
 socket.on('connect_error', err => console.error('Socket error:', err.message));
 
 async function loadState() {
-  const res = await fetch('/api/state');
-  masterState = await res.json();
-  renderDrivers(masterState.drivers);
-  renderBuses(masterState.buses);
-  renderStudents(masterState.students);
-  populateBusSelects();
+  try {
+    const res = await fetch('/api/state');
+    if (!res.ok) throw new Error('State load failed');
+    masterState = await res.json();
+    renderDrivers(masterState.drivers);
+    renderBuses(masterState.buses);
+    renderStudents(masterState.students);
+    populateBusSelects();
+  } catch (e) { toast('Failed to load data: ' + e.message, 'error'); }
 }
 
-// ---------- RENDERERS ----------
+// ---------- RENDERERS (with search filters) ----------
 function renderDrivers(drivers) {
-  document.getElementById('drivers-list').innerHTML = drivers.map(d => `
-    <div class="list-item">
-      <div><div class="name">${d.name || d.id}</div><div class="meta">ID: ${d.id} · Bus: ${d.busId || '—'}</div></div>
-      <div class="item-actions">
-        <button class="edit-btn" onclick="editDriver('${d.id}')">✎</button>
-        <button class="del-btn" onclick="removeDriver('${d.id}')">✕</button>
-      </div>
-    </div>`).join('');
+  const q = (document.getElementById('search-drivers')?.value || '').toLowerCase();
+  const filtered = drivers.filter(d =>
+    !q || d.id.toLowerCase().includes(q) || (d.name || '').toLowerCase().includes(q)
+  );
+  document.getElementById('drivers-list').innerHTML = filtered.length
+    ? filtered.map(d => `
+        <div class="list-item">
+          <div><div class="name">${d.name || d.id}</div><div class="meta">ID: ${d.id} · Bus: ${d.busId || '—'}</div></div>
+          <div class="item-actions">
+            <button class="edit-btn" onclick="editDriver('${d.id}')">✎</button>
+            <button class="del-btn" onclick="removeDriver('${d.id}')">✕</button>
+          </div>
+        </div>`).join('')
+    : '<p style="color:#94a3b8;font-size:.8rem">No matching drivers.</p>';
 }
 
 function renderBuses(buses) {
-  document.getElementById('buses-list').innerHTML = buses.map(b => `
-    <div class="list-item">
-      <div><div class="name">${b.name || b.id}</div><div class="meta">ID: ${b.id} · Driver: ${b.driverId || '—'}</div></div>
-      <div class="item-actions">
-        <button class="edit-btn" onclick="editBus('${b.id}')">✎</button>
-        <button class="del-btn" onclick="removeBus('${b.id}')">✕</button>
-      </div>
-    </div>`).join('');
+  const q = (document.getElementById('search-buses')?.value || '').toLowerCase();
+  const filtered = buses.filter(b =>
+    !q || b.id.toLowerCase().includes(q) || (b.name || '').toLowerCase().includes(q)
+  );
+  document.getElementById('buses-list').innerHTML = filtered.length
+    ? filtered.map(b => `
+        <div class="list-item">
+          <div><div class="name">${b.name || b.id}</div><div class="meta">ID: ${b.id} · Driver: ${b.driverId || '—'}</div></div>
+          <div class="item-actions">
+            <button class="edit-btn" onclick="editBus('${b.id}')">✎</button>
+            <button class="del-btn" onclick="removeBus('${b.id}')">✕</button>
+          </div>
+        </div>`).join('')
+    : '<p style="color:#94a3b8;font-size:.8rem">No matching buses.</p>';
 }
 
 function renderStudents(students) {
-  document.getElementById('students-list').innerHTML = students.map(s => `
-    <div class="list-item">
-      <div>
-        <div class="name">${s.name || s.id}</div>
-        <div class="meta">ID: ${s.id} · Bus: ${s.busId || '—'} · Stop: ${s.stopId ? '#' + s.stopId : '—'} · ${s.allowDriverTrack ? '✅' : '❌'}</div>
-      </div>
-      <div class="item-actions">
-        <button class="edit-btn" onclick="editStudent('${s.id}')">✎</button>
-        <button class="del-btn" onclick="removeStudent('${s.id}')">✕</button>
-      </div>
-    </div>`).join('');
+  const q = (document.getElementById('search-students')?.value || '').toLowerCase();
+  const filtered = students.filter(s =>
+    !q || s.id.toLowerCase().includes(q) || (s.name || '').toLowerCase().includes(q) ||
+    (s.busId || '').toLowerCase().includes(q)
+  );
+  document.getElementById('students-list').innerHTML = filtered.length
+    ? filtered.map(s => `
+        <div class="list-item">
+          <div>
+            <div class="name">${s.name || s.id}</div>
+            <div class="meta">ID: ${s.id} · Bus: ${s.busId || '—'} · Stop: ${s.stopId ? '#' + s.stopId : '—'} · ${s.allowDriverTrack ? '✅' : '❌'}</div>
+          </div>
+          <div class="item-actions">
+            <button class="edit-btn" onclick="editStudent('${s.id}')">✎</button>
+            <button class="del-btn" onclick="removeStudent('${s.id}')">✕</button>
+          </div>
+        </div>`).join('')
+    : '<p style="color:#94a3b8;font-size:.8rem">No matching students.</p>';
 }
 
 // ---------- MODAL ----------
@@ -136,18 +174,24 @@ window.submitDriver = async () => {
   const id = document.getElementById('f-id').value.trim();
   const name = document.getElementById('f-name').value.trim();
   const busId = document.getElementById('f-bus').value || null;
-  if (!id) return window.alert('Driver ID required');
-  await fetch('/api/drivers', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id, name, busId })
-  });
-  closeModal(); loadState();
+  if (!id) return toast('Driver ID required', 'error');
+  try {
+    const r = await fetch('/api/drivers', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, name, busId })
+    });
+    if (!r.ok) throw new Error('Save failed');
+    closeModal();
+    await loadState();
+    toast(`Driver ${id} saved`, 'success');
+  } catch (e) { toast('Error: ' + e.message, 'error'); }
 };
 
 window.removeDriver = async (id) => {
   if (!confirm(`Delete driver ${id}?`)) return;
   await fetch(`/api/drivers/${id}`, { method: 'DELETE' });
-  loadState();
+  await loadState();
+  toast(`Driver ${id} deleted`, 'success');
 };
 
 // ---------- BUS CRUD ----------
@@ -178,18 +222,28 @@ window.submitBus = async () => {
   const id = document.getElementById('f-id').value.trim();
   const name = document.getElementById('f-name').value.trim();
   const driverId = document.getElementById('f-driver').value || null;
-  if (!id) return window.alert('Bus ID required');
-  await fetch('/api/buses', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id, name, driverId })
-  });
-  closeModal(); loadState();
+  if (!id) return toast('Bus ID required', 'error');
+  try {
+    const r = await fetch('/api/buses', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, name, driverId })
+    });
+    if (!r.ok) throw new Error('Save failed');
+    closeModal();
+    await loadState();
+    toast(`Bus ${id} saved`, 'success');
+  } catch (e) { toast('Error: ' + e.message, 'error'); }
 };
 
 window.removeBus = async (id) => {
-  if (!confirm(`Delete bus ${id}?`)) return;
+  const hasStudents = masterState.students.some(s => s.busId === id);
+  const msg = hasStudents
+    ? `Bus ${id} has students assigned. Delete anyway?`
+    : `Delete bus ${id}?`;
+  if (!confirm(msg)) return;
   await fetch(`/api/buses/${id}`, { method: 'DELETE' });
-  loadState();
+  await loadState();
+  toast(`Bus ${id} deleted`, 'success');
 };
 
 // ---------- STUDENT CRUD ----------
@@ -248,18 +302,24 @@ window.submitStudent = async () => {
   const busId = document.getElementById('f-bus').value || null;
   const stopId = document.getElementById('f-stop')?.value || null;
   const allowDriverTrack = document.getElementById('f-allow').checked;
-  if (!id) return window.alert('Student ID required');
-  await fetch('/api/students', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id, name, busId, allowDriverTrack, stopId })
-  });
-  closeModal(); loadState();
+  if (!id) return toast('Student ID required', 'error');
+  try {
+    const r = await fetch('/api/students', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, name, busId, allowDriverTrack, stopId })
+    });
+    if (!r.ok) throw new Error('Save failed');
+    closeModal();
+    await loadState();
+    toast(`Student ${id} saved`, 'success');
+  } catch (e) { toast('Error: ' + e.message, 'error'); }
 };
 
 window.removeStudent = async (id) => {
   if (!confirm(`Delete student ${id}?`)) return;
   await fetch(`/api/students/${id}`, { method: 'DELETE' });
-  loadState();
+  await loadState();
+  toast(`Student ${id} deleted`, 'success');
 };
 
 // ---------- STOPS ----------
@@ -370,19 +430,21 @@ window.submitStop = async (busId) => {
   const lat = parseFloat(document.getElementById('s-lat').value);
   const lng = parseFloat(document.getElementById('s-lng').value);
   const order = parseInt(document.getElementById('s-order').value || '1', 10);
-  if (!name || isNaN(lat) || isNaN(lng)) return window.alert('Name, lat, lng required');
+  if (!name || isNaN(lat) || isNaN(lng)) return toast('Name, lat, lng required', 'error');
   await fetch('/api/stops', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ busId, name, lat, lng, sortOrder: order })
   });
   closeModal();
   renderStops(busId);
+  toast(`Stop "${name}" added`, 'success');
 };
 
 window.removeStop = async (id, busId) => {
   if (!confirm('Delete stop?')) return;
   await fetch(`/api/stops/${id}`, { method: 'DELETE' });
   renderStops(busId);
+  toast('Stop deleted', 'success');
 };
 
 // ---------- HISTORY ----------
@@ -399,7 +461,7 @@ window.loadHistory = async () => {
   clearHistory();
   const r = await fetch(`/api/history/${encodeURIComponent(busId)}?limit=800`);
   const data = await r.json();
-  if (!data.points || !data.points.length) return window.alert('No history saved yet for ' + busId);
+  if (!data.points || !data.points.length) return toast('No history saved yet for ' + busId, 'error');
 
   const latlngs = data.points.map(p => [p.lat, p.lng]);
   replayPolyline = L.polyline(latlngs, { color: '#f59e0b', weight: 4 }).addTo(map);
@@ -474,6 +536,7 @@ window.ackSos = async (id) => {
   if (!confirm('Acknowledge this SOS alert?')) return;
   await fetch(`/api/sos/${id}/ack`, { method: 'POST' });
   loadSosAlerts();
+  toast('SOS acknowledged', 'success');
 };
 
 socket.on('sos-alert', payload => {
@@ -562,6 +625,7 @@ window.ackSysAlert = async (id) => {
   if (!confirm('Acknowledge this alert?')) return;
   await fetch(`/api/alerts/${id}/ack`, { method: 'POST' });
   loadSysAlerts();
+  toast('Alert acknowledged', 'success');
 };
 
 socket.on('system-alert', payload => {
@@ -613,6 +677,7 @@ window.removeTelegramLink = async (id) => {
   if (!confirm('Remove this parent Telegram link?')) return;
   await fetch(`/api/parent-telegram/${id}`, { method: 'DELETE' });
   loadParentTelegram();
+  toast('Parent link removed', 'success');
 };
 
 // ---------- DAILY REPORTS + CSV ----------

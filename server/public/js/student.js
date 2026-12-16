@@ -29,6 +29,21 @@ if (HOME_STOP) {
   document.getElementById('my-stop-name').textContent = `🏠 ${HOME_STOP.name}`;
 }
 
+// Offline cache: remember last known bus location
+(function restoreLastKnown() {
+  try {
+    const raw = localStorage.getItem(`last_bus_${BUS_ID}`);
+    if (!raw) return;
+    const loc = JSON.parse(raw);
+    if (Date.now() - loc.ts > 24 * 60 * 60 * 1000) return;
+    const ll = [loc.lat, loc.lng];
+    busMarker = L.marker(ll, { icon: makeBusIcon() }).addTo(map);
+    map.setView(ll, 14);
+    document.getElementById('bus-status').textContent =
+      'Offline — last seen ' + new Date(loc.ts).toLocaleTimeString();
+  } catch (e) { /* ignore */ }
+})();
+
 const socket = connectSocket('student', STUDENT_ID);
 socket.on('connect', () => {
   setConnectionUI(true);
@@ -39,6 +54,8 @@ socket.on('disconnect', () => setConnectionUI(false));
 
 socket.on('location-update', loc => {
   if (loc.busId !== BUS_ID) return;
+  try { localStorage.setItem(`last_bus_${BUS_ID}`, JSON.stringify(loc)); } catch {}
+
   const ll = [loc.lat, loc.lng];
 
   if (!busMarker) {
@@ -161,9 +178,14 @@ async function refreshMyStopEta() {
       return;
     }
 
-    const mins = Math.max(1, Math.round(data.eta_seconds / 60));
-    etaEl.textContent = `${mins} min`;
-    etaEl.style.color = mins <= 5 ? '#22c55e' : '#e2e8f0';
+    if (data.eta_seconds < 60) {
+      etaEl.textContent = `${Math.max(1, Math.round(data.eta_seconds))} sec`;
+      etaEl.style.color = '#22c55e';
+    } else {
+      const mins = Math.round(data.eta_seconds / 60);
+      etaEl.textContent = `${mins} min`;
+      etaEl.style.color = mins <= 5 ? '#22c55e' : '#e2e8f0';
+    }
   } catch (e) { console.warn('My stop ETA error:', e); }
 }
 
