@@ -20,8 +20,9 @@ let busMarker = null;
 let watchId   = null;
 let socket    = null;
 const studentMarkers = new Map();
+let pickMode = false;
 
-// ---- Wake Lock (keeps screen on while driving) ----
+// Wake Lock
 let wakeLock = null;
 async function requestWakeLock() {
   try {
@@ -29,15 +30,11 @@ async function requestWakeLock() {
       wakeLock = await navigator.wakeLock.request('screen');
       wakeLock.addEventListener('release', () => { wakeLock = null; });
     }
-  } catch (e) { /* ignore */ }
+  } catch {}
 }
-function releaseWakeLock() {
-  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
-}
+function releaseWakeLock() { if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; } }
 document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState === 'visible' && watchId !== null && !wakeLock) {
-    await requestWakeLock();
-  }
+  if (document.visibilityState === 'visible' && watchId !== null && !wakeLock) await requestWakeLock();
 });
 
 function initSocket() {
@@ -50,12 +47,7 @@ function initSocket() {
     document.getElementById('start-btn').disabled = false;
     socket.emit('request-my-students');
   });
-
-  socket.on('connect_error', err => {
-    console.error('Socket connect_error:', err.message);
-    setConnectionUI(false);
-  });
-
+  socket.on('connect_error', err => { console.error('Socket connect_error:', err.message); setConnectionUI(false); });
   socket.on('disconnect', () => setConnectionUI(false));
 
   socket.on('my-students', students => {
@@ -66,22 +58,17 @@ function initSocket() {
     }
     listEl.innerHTML = students.map(s => `
       <div class="list-item">
-        <div>
-          <div class="name">🎒 ${s.name} (${s.id})</div>
-          <div class="meta">Bus: ${s.busId}</div>
-        </div>
+        <div><div class="name">🎒 ${s.name} (${s.id})</div><div class="meta">Bus: ${s.busId}</div></div>
       </div>
     `).join('');
   });
 
   socket.on('student-location-update', loc => {
     const ll = [loc.lat, loc.lng];
-    if (studentMarkers.has(loc.studentId)) {
-      studentMarkers.get(loc.studentId).setLatLng(ll);
-    } else {
-      const m = L.marker(ll, {
-        icon: L.divIcon({ html: '🎒', className: '', iconSize: [24, 24] })
-      }).addTo(map).bindPopup(`🎒 ${loc.name || loc.studentId}`);
+    if (studentMarkers.has(loc.studentId)) studentMarkers.get(loc.studentId).setLatLng(ll);
+    else {
+      const m = L.marker(ll, { icon: L.divIcon({ html: '🎒', className: '', iconSize: [24, 24] }) })
+        .addTo(map).bindPopup(`🎒 ${loc.name || loc.studentId}`);
       studentMarkers.set(loc.studentId, m);
     }
     if (!busMarker) map.setView(ll, 15);
@@ -89,16 +76,18 @@ function initSocket() {
 
   socket.on('sos-acknowledged', payload => {
     const statusEl = document.getElementById('sos-status');
-    if (statusEl) {
-      statusEl.textContent = `✅ Admin acknowledged SOS at ${new Date(payload.acknowledgedAt).toLocaleTimeString()}`;
-    }
+    if (statusEl) statusEl.textContent = `✅ Admin acknowledged SOS at ${new Date(payload.acknowledgedAt).toLocaleTimeString()}`;
     window.alert(`✅ Admin acknowledged your SOS at ${new Date(payload.acknowledgedAt).toLocaleTimeString()}`);
+  });
+
+  socket.on('stop-approved', stop => {
+    window.alert(`✅ Your proposed stop "${stop.name}" was approved by Admin!`);
   });
 }
 
 function startTrip() {
   if (!socket || !socket.connected) return window.alert('Not connected yet.');
-  if (watchId !== null) return; // already running
+  if (watchId !== null) return;
   document.getElementById('start-btn').disabled = true;
   document.getElementById('stop-btn').disabled  = false;
   document.getElementById('status-banner').textContent = '🟢 Trip active — broadcasting GPS';
@@ -109,20 +98,14 @@ function startTrip() {
 
 function beginGPS() {
   if (!navigator.geolocation) return window.alert('Geolocation not supported.');
-
-  if (watchId !== null) {
-    navigator.geolocation.clearWatch(watchId);
-    watchId = null;
-  }
+  if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
 
   watchId = navigator.geolocation.watchPosition(
     pos => {
       const { latitude, longitude, speed, heading, accuracy } = pos.coords;
       const kmh = speed ? speed * 3.6 : 0;
-
       document.getElementById('speed').textContent    = kmh.toFixed(0) + ' km/h';
-      document.getElementById('last-gps').textContent = new Date().toLocaleTimeString() +
-        (accuracy ? ` (±${Math.round(accuracy)}m)` : '');
+      document.getElementById('last-gps').textContent = new Date().toLocaleTimeString() + (accuracy ? ` (±${Math.round(accuracy)}m)` : '');
 
       const ll = [latitude, longitude];
       if (!busMarker) {
@@ -132,31 +115,20 @@ function beginGPS() {
         busMarker.setLatLng(ll);
         map.panTo(ll);
       }
-
       if (socket && socket.connected) {
-        socket.emit('driver-location', {
-          lat: latitude,
-          lng: longitude,
-          speed: kmh,
-          heading: heading || 0
-        });
+        socket.emit('driver-location', { lat: latitude, lng: longitude, speed: kmh, heading: heading || 0 });
       }
     },
     err => {
       console.error('GPS error:', err.code, err.message);
       if (err.code === 1) window.alert('Location permission denied. Allow location in browser.');
-      if (err.code === 2) console.warn('Location unavailable — retrying…');
-      if (err.code === 3) console.warn('GPS timeout — retrying with relaxed settings…');
     },
     { enableHighAccuracy: false, maximumAge: 10000, timeout: 30000 }
   );
 }
 
 function stopTrip() {
-  if (watchId !== null) {
-    navigator.geolocation.clearWatch(watchId);
-    watchId = null;
-  }
+  if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
   releaseWakeLock();
   document.getElementById('status-banner').className   = 'status-banner off';
   document.getElementById('status-banner').textContent = '⚪ Trip stopped';
@@ -166,36 +138,23 @@ function stopTrip() {
 }
 
 function triggerSOS() {
-  if (!socket || !socket.connected) {
-    window.alert('Not connected to server.');
-    return;
-  }
-
+  if (!socket || !socket.connected) { window.alert('Not connected to server.'); return; }
   const message = prompt('Describe the emergency (optional):', 'Emergency assistance needed!');
   if (message === null) return;
-
   const statusEl = document.getElementById('sos-status');
   if (statusEl) statusEl.textContent = '🚨 Sending SOS…';
 
   if (navigator.geolocation) {
     navigator.geolocation.getCurrentPosition(
       pos => {
-        socket.emit('sos-trigger', {
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          message: message || 'Emergency assistance needed!'
-        });
+        socket.emit('sos-trigger', { lat: pos.coords.latitude, lng: pos.coords.longitude, message: message || 'Emergency assistance needed!' });
         if (statusEl) statusEl.textContent = '🚨 SOS sent — waiting for Admin acknowledgement…';
         window.alert('🚨 SOS alert sent to Admin & Dashboard!');
       },
       () => {
         const fallbackLat = busMarker ? busMarker.getLatLng().lat : 0;
         const fallbackLng = busMarker ? busMarker.getLatLng().lng : 0;
-        socket.emit('sos-trigger', {
-          lat: fallbackLat,
-          lng: fallbackLng,
-          message: message || 'Emergency assistance needed!'
-        });
+        socket.emit('sos-trigger', { lat: fallbackLat, lng: fallbackLng, message: message || 'Emergency assistance needed!' });
         if (statusEl) statusEl.textContent = '🚨 SOS sent (without fresh GPS fix).';
         window.alert('🚨 SOS alert sent (GPS unavailable — used last known location).');
       },
@@ -207,10 +166,53 @@ function triggerSOS() {
   }
 }
 
+// ---------- PROPOSE STOP (pending admin approval) ----------
+function startPickStop() {
+  pickMode = true;
+  showPickBanner('📍 Tap the map to choose the new stop location…');
+}
+function showPickBanner(text) {
+  let el = document.getElementById('pick-banner');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'pick-banner';
+    el.style.cssText = `position:fixed;top:70px;left:50%;transform:translateX(-50%);
+      background:#1e293b;color:#e2e8f0;padding:10px 18px;border:1px solid #3b82f6;
+      border-radius:10px;font-size:0.85rem;font-weight:600;z-index:10001;
+      box-shadow:0 6px 20px rgba(0,0,0,0.4);`;
+    document.body.appendChild(el);
+  }
+  el.textContent = text;
+  el.style.display = 'block';
+}
+function hidePickBanner() {
+  const el = document.getElementById('pick-banner');
+  if (el) el.style.display = 'none';
+}
+
+map.on('click', async e => {
+  if (!pickMode) return;
+  pickMode = false;
+  hidePickBanner();
+  const name = prompt('Name for the new stop:', '');
+  if (!name) return;
+  try {
+    const r = await fetch('/api/stops/propose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ busId: BUS_ID, name, lat: e.latlng.lat, lng: e.latlng.lng, proposedBy: DRIVER_ID })
+    });
+    if (!r.ok) throw new Error('Failed to propose stop');
+    window.alert(`📥 Stop "${name}" proposed. Waiting for Admin approval.`);
+  } catch (err) {
+    window.alert('Error: ' + err.message);
+  }
+});
+
 document.getElementById('start-btn').onclick = startTrip;
 document.getElementById('stop-btn').onclick  = stopTrip;
-
 const sosBtn = document.getElementById('sos-btn');
 if (sosBtn) sosBtn.onclick = triggerSOS;
+const proposeBtn = document.getElementById('propose-stop-btn');
+if (proposeBtn) proposeBtn.onclick = startPickStop;
 
 initSocket();

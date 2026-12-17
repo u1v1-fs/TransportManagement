@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Settings – School Transport</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="icon" href="/icon-192.png" type="image/png" />
+  <style>
+    body { padding: 20px; }
+    .settings-wrap { max-width: 720px; margin: 0 auto; }
+    .settings-card {
+      background: #1e293b; border: 1px solid #334155;
+      border-radius: 12px; padding: 22px; margin-bottom: 16px;
+    }
+    .settings-card h2 { font-size: 1rem; margin-bottom: 14px; }
+    .section-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 14px; background: #0f172a; border-radius: 10px;
+      margin-bottom: 8px; border: 1px solid #334155;
+    }
+    .section-row .label { font-size: 0.92rem; font-weight: 600; }
+    .section-row .desc { font-size: 0.72rem; color: #94a3b8; margin-top: 2px; }
+
+    /* Toggle switch */
+    .switch { position: relative; display: inline-block; width: 46px; height: 26px; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute; cursor: pointer; inset: 0;
+      background: #334155; transition: .3s; border-radius: 26px;
+    }
+    .slider:before {
+      position: absolute; content: ""; height: 20px; width: 20px;
+      left: 3px; bottom: 3px; background: white;
+      transition: .3s; border-radius: 50%;
+    }
+    input:checked + .slider { background: #22c55e; }
+    input:checked + .slider:before { transform: translateX(20px); }
+
+    .actions { display: flex; gap: 10px; margin-top: 16px; }
+    .actions .btn { flex: 1; }
+  </style>
+</head>
+<body>
+  <div class="settings-wrap">
+    <div class="topbar" style="margin-bottom:16px;border-radius:12px">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <img src="/icon-192.png" alt="Logo" style="width:28px;height:28px;border-radius:50%;object-fit:cover;" />
+        <h1>⚙️ Admin Settings</h1>
+      </div>
+      <a href="/admin.html" class="btn ghost" style="text-decoration:none;padding:6px 12px;font-size:0.8rem">← Back to Admin</a>
+    </div>
+
+    <div class="settings-card">
+      <h2>Show / Hide Admin Sections</h2>
+      <p style="font-size:0.78rem;color:#94a3b8;margin-bottom:14px;">
+        Toggle which sections appear in the left panel of the Admin page. Saved per browser.
+      </p>
+
+      <div id="section-toggles"></div>
+
+      <div class="actions">
+        <button class="btn ghost" onclick="showAll()">Show All</button>
+        <button class="btn ghost" onclick="hideAll()">Hide All</button>
+        <button class="btn" onclick="saveSettings()">💾 Save</button>
+      </div>
+      <p id="save-msg" style="font-size:0.78rem;color:#22c55e;margin-top:10px;min-height:18px;"></p>
+    </div>
+  </div>
+
+  <script src="js/auth.js"></script>
+  <script>
+    const SECTIONS = [
+      { key: 'drivers',       label: '🚐 Drivers',          desc: 'Driver list + Add/Edit/Delete' },
+      { key: 'buses',         label: '🚌 Buses',            desc: 'Bus list + Add/Edit/Delete' },
+      { key: 'students',      label: '🎒 Students',         desc: 'Student list + Add/Edit/Delete' },
+      { key: 'sos',           label: '🆘 SOS Alerts',       desc: 'Active SOS emergency alerts' },
+      { key: 'system-alerts', label: '⚠️ System Alerts',    desc: 'Speeding & route deviation alerts' },
+      { key: 'pending-stops', label: '📥 Pending Stops',    desc: 'Stops proposed by drivers awaiting approval' },
+      { key: 'telegram',      label: '📱 Parent Telegram',  desc: 'Linked Telegram parents' },
+      { key: 'whatsapp',      label: '📱 Parent WhatsApp',  desc: 'Linked WhatsApp parents' },
+      { key: 'keys',          label: '🔑 Activation Keys',  desc: 'Key generator link' },
+      { key: 'stops',         label: '🚏 Stops',            desc: 'Approved stops per bus + drag reorder' },
+      { key: 'history',       label: '🕒 Trip History',     desc: 'Replay last trip from saved locations' },
+      { key: 'reports',       label: '📈 Daily Reports',    desc: 'Daily trip summary + CSV download' },
+      { key: 'database',      label: '💾 Database',         desc: 'DB size info + manual export/cleanup' },
+      { key: 'live',          label: '📡 Live Vehicles',    desc: 'Currently broadcasting buses' }
+    ];
+
+    let current = {};
+    try { current = JSON.parse(localStorage.getItem('admin_sections') || '{}'); } catch {}
+
+    function renderToggles() {
+      const el = document.getElementById('section-toggles');
+      el.innerHTML = SECTIONS.map(s => {
+        const checked = current[s.key] !== false;
+        return `
+          <div class="section-row">
+            <div>
+              <div class="label">${s.label}</div>
+              <div class="desc">${s.desc}</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" data-key="${s.key}" ${checked ? 'checked' : ''} />
+              <span class="slider"></span>
+            </label>
+          </div>`;
+      }).join('');
+    }
+
+    function showAll() {
+      document.querySelectorAll('#section-toggles input[type=checkbox]').forEach(i => i.checked = true);
+    }
+    function hideAll() {
+      document.querySelectorAll('#section-toggles input[type=checkbox]').forEach(i => i.checked = false);
+    }
+
+    function saveSettings() {
+      const cfg = {};
+      document.querySelectorAll('#section-toggles input[type=checkbox]').forEach(i => {
+        cfg[i.dataset.key] = i.checked;
+      });
+      localStorage.setItem('admin_sections', JSON.stringify(cfg));
+      const msg = document.getElementById('save-msg');
+      msg.textContent = '✅ Saved! Reload Admin to apply.';
+      setTimeout(() => msg.textContent = '', 2500);
+    }
+
+    renderToggles();
+  </script>
+</body>
+</html>

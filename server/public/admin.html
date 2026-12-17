@@ -12,117 +12,81 @@
   <style>
     .admin-section { margin-bottom: 18px; }
     .admin-section h3 {
-      font-size: 0.78rem;
-      text-transform: uppercase;
-      color: #94a3b8;
-      letter-spacing: 0.6px;
-      margin-bottom: 8px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
+      font-size: 0.78rem; text-transform: uppercase;
+      color: #94a3b8; letter-spacing: 0.6px;
+      margin-bottom: 8px; display: flex;
+      justify-content: space-between; align-items: center;
     }
     .add-btn {
-      font-size: 0.72rem;
-      padding: 3px 8px;
-      background: #3b82f6;
-      color: white;
-      border: none;
-      border-radius: 6px;
-      cursor: pointer;
-      font-weight: 600;
+      font-size: 0.72rem; padding: 3px 8px; background: #3b82f6;
+      color: white; border: none; border-radius: 6px;
+      cursor: pointer; font-weight: 600;
     }
     .add-btn:hover { opacity: 0.85; }
     .item-actions { display: flex; gap: 6px; }
     .del-btn, .edit-btn {
-      background: transparent;
-      border: 1px solid #475569;
-      border-radius: 6px;
-      cursor: pointer;
-      padding: 3px 8px;
-      font-size: 0.75rem;
+      background: transparent; border: 1px solid #475569;
+      border-radius: 6px; cursor: pointer; padding: 3px 8px; font-size: 0.75rem;
     }
     .del-btn { color: #ef4444; }
     .del-btn:hover { background: #7f1d1d; color: white; }
     .edit-btn { color: #38bdf8; }
     .edit-btn:hover { background: #0c4a6e; color: white; }
     .select-box {
-      width: 100%;
-      margin-bottom: 8px;
-      padding: 7px;
-      border-radius: 6px;
-      background: #0f172a;
-      color: #e2e8f0;
-      border: 1px solid #475569;
-      font-size: 0.82rem;
+      width: 100%; margin-bottom: 8px; padding: 7px;
+      border-radius: 6px; background: #0f172a; color: #e2e8f0;
+      border: 1px solid #475569; font-size: 0.82rem;
     }
     .modal-backdrop {
-      position: fixed; inset: 0;
-      background: rgba(0, 0, 0, 0.65);
-      display: none;
-      align-items: center; justify-content: center;
-      z-index: 9999;
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65);
+      display: none; align-items: center; justify-content: center; z-index: 9999;
     }
     .modal-backdrop.open { display: flex; }
     .modal {
-      background: #1e293b;
-      border: 1px solid #334155;
-      border-radius: 12px;
-      padding: 22px;
-      width: 360px;
-      max-width: 90vw;
+      background: #1e293b; border: 1px solid #334155; border-radius: 12px;
+      padding: 22px; width: 360px; max-width: 90vw;
     }
     .modal h2 { font-size: 1rem; margin-bottom: 14px; }
     .modal label {
-      display: block;
-      font-size: 0.75rem;
-      color: #94a3b8;
-      margin-bottom: 4px;
-      margin-top: 10px;
+      display: block; font-size: 0.75rem; color: #94a3b8;
+      margin-bottom: 4px; margin-top: 10px;
     }
     .modal input[type="text"], .modal select {
-      width: 100%;
-      padding: 8px 10px;
-      border-radius: 6px;
-      border: 1px solid #475569;
-      background: #0f172a;
-      color: #e2e8f0;
-      font-size: 0.85rem;
+      width: 100%; padding: 8px 10px; border-radius: 6px;
+      border: 1px solid #475569; background: #0f172a; color: #e2e8f0; font-size: 0.85rem;
     }
     .modal .checkbox-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-top: 12px;
-      font-size: 0.85rem;
+      display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 0.85rem;
     }
-    .modal-actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: 8px;
-      margin-top: 20px;
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+
+    /* Collapsible sidebar */
+    .layout.collapsed { grid-template-columns: 0 1fr; }
+    .layout.collapsed .sidebar { padding: 0; border-right: none; overflow: hidden; }
+    .sidebar-toggle {
+      background: #334155; color: #e2e8f0; border: none;
+      padding: 6px 10px; border-radius: 8px; cursor: pointer;
+      font-size: 0.85rem; font-weight: 700;
     }
-    @keyframes flashBanner {
-      from { background: #7f1d1d; }
-      to   { background: #dc2626; }
-    }
-    @keyframes flashAmber {
-      from { background: #78350f; }
-      to   { background: #d97706; }
-    }
-    @keyframes fadeSlideUp {
-      from { opacity: 0; transform: translateY(10px); }
-      to   { opacity: 1; transform: translateY(0); }
-    }
+    .sidebar-toggle:hover { background: #475569; }
+
+    @keyframes flashBanner { from { background: #7f1d1d; } to { background: #dc2626; } }
+    @keyframes flashAmber { from { background: #78350f; } to { background: #d97706; } }
+    @keyframes fadeSlideUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
   </style>
 </head>
 <body>
   <div class="app">
     <div class="topbar">
       <div style="display:flex;align-items:center;gap:10px;">
+        <button class="sidebar-toggle" id="sidebar-toggle" onclick="toggleSidebar()" title="Collapse/Expand sidebar">☰</button>
         <img src="/icon-192.png" alt="Logo" style="width:28px;height:28px;border-radius:50%;object-fit:cover;" />
         <h1>⚙️ Admin Management</h1>
       </div>
-      <span class="badge"><span class="dot" id="conn-dot"></span><span id="conn-text">Connecting…</span></span>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <a href="/settings.html" class="btn ghost" style="text-decoration:none;padding:6px 10px;font-size:0.78rem">⚙️ Settings</a>
+        <span class="badge"><span class="dot" id="conn-dot"></span><span id="conn-text">Connecting…</span></span>
+      </div>
     </div>
 
     <div id="sos-banner" style="display:none;background:#7f1d1d;color:#fff;padding:12px 16px;
@@ -141,54 +105,60 @@
               onclick="focusSysAlert()">📍 Locate</button>
     </div>
 
-    <div class="layout">
-      <aside class="sidebar">
-        <div class="admin-section">
+    <div class="layout" id="admin-layout">
+      <aside class="sidebar" id="admin-sidebar">
+
+        <div class="admin-section" data-section="drivers">
           <h3>🚐 Drivers <button class="add-btn" onclick="addDriver()">+ Add</button></h3>
           <input type="text" id="search-drivers" class="select-box" placeholder="🔍 Search drivers…"
                  oninput="renderDrivers(masterState.drivers)" />
           <div id="drivers-list"></div>
         </div>
 
-        <div class="admin-section">
+        <div class="admin-section" data-section="buses">
           <h3>🚌 Buses <button class="add-btn" onclick="addBus()">+ Add</button></h3>
           <input type="text" id="search-buses" class="select-box" placeholder="🔍 Search buses…"
                  oninput="renderBuses(masterState.buses)" />
           <div id="buses-list"></div>
         </div>
 
-        <div class="admin-section">
+        <div class="admin-section" data-section="students">
           <h3>🎒 Students <button class="add-btn" onclick="addStudent()">+ Add</button></h3>
           <input type="text" id="search-students" class="select-box" placeholder="🔍 Search students…"
                  oninput="renderStudents(masterState.students)" />
           <div id="students-list"></div>
         </div>
 
-        <div class="admin-section">
+        <div class="admin-section" data-section="sos">
           <h3>🆘 SOS Alerts <span id="sos-count" style="color:#f87171;">0</span></h3>
           <div id="sos-list"><p style="color:#94a3b8;font-size:.8rem">No active SOS.</p></div>
         </div>
 
-        <div class="admin-section">
+        <div class="admin-section" data-section="system-alerts">
           <h3>⚠️ System Alerts <span id="sys-count" style="color:#fbbf24;">0</span></h3>
           <div id="sys-list"><p style="color:#94a3b8;font-size:.8rem">No active alerts.</p></div>
         </div>
 
-        <div class="admin-section">
+        <div class="admin-section" data-section="pending-stops">
+          <h3>📥 Pending Stops <span id="pending-count" style="color:#fbbf24;">0</span></h3>
+          <div id="pending-stops-list"><p style="color:#94a3b8;font-size:.8rem">No pending stops.</p></div>
+        </div>
+
+        <div class="admin-section" data-section="telegram">
           <h3>📱 Parent Telegram</h3>
           <div id="telegram-list" style="font-size:0.75rem;">
             <p style="color:#94a3b8;">No parents linked yet.</p>
           </div>
         </div>
 
-        <div class="admin-section">
+        <div class="admin-section" data-section="whatsapp">
           <h3>📱 Parent WhatsApp <button class="add-btn" onclick="addWhatsAppParent()">+ Link</button></h3>
           <div id="whatsapp-list" style="font-size:0.75rem;">
             <p style="color:#94a3b8;">No WhatsApp parents linked yet.</p>
           </div>
         </div>
 
-        <div class="admin-section">
+        <div class="admin-section" data-section="keys">
           <h3>🔑 Activation Keys</h3>
           <a class="btn" href="/keygen.html" target="_blank"
              style="display:block;text-align:center;text-decoration:none;padding:9px;border-radius:8px;margin-bottom:6px">
@@ -196,20 +166,20 @@
           </a>
         </div>
 
-        <div class="admin-section">
+        <div class="admin-section" data-section="stops">
           <h3>🚏 Stops <button class="add-btn" onclick="addStopPrompt()">+ Add</button></h3>
           <select id="stops-bus-select" class="select-box" onchange="renderStops(this.value)"></select>
           <div id="stops-list"></div>
         </div>
 
-        <div class="admin-section">
+        <div class="admin-section" data-section="history">
           <h3>🕒 Trip History</h3>
           <select id="history-bus-select" class="select-box"></select>
           <button class="btn" style="width:100%" onclick="loadHistory()">▶ Replay last trip</button>
           <button class="btn ghost" style="width:100%;margin-top:6px" onclick="clearHistory()">Clear replay</button>
         </div>
 
-        <div class="admin-section">
+        <div class="admin-section" data-section="reports">
           <h3>📈 Daily Reports</h3>
           <input type="date" id="report-date" class="select-box" onchange="loadDailyReport()" />
           <button class="btn" style="width:100%;margin-bottom:6px" onclick="loadDailyReport()">🔄 Refresh</button>
@@ -222,14 +192,14 @@
           <div id="report-trips" style="font-size:0.75rem;margin-top:10px;"></div>
         </div>
 
-        <div class="admin-section">
+        <div class="admin-section" data-section="database">
           <h3>💾 Database</h3>
           <div id="db-info" class="stat-box" style="font-size:0.8rem;">Loading DB info…</div>
           <button class="btn" style="width:100%;margin-bottom:6px" onclick="manualExport()">📦 Export &amp; Cleanup now</button>
           <div id="db-exports" style="font-size:0.75rem;"></div>
         </div>
 
-        <div class="admin-section">
+        <div class="admin-section" data-section="live">
           <h3>📡 Live Vehicles</h3>
           <div id="live-list"></div>
         </div>
@@ -249,6 +219,29 @@
   <script src="js/socket-client.js"></script>
   <script src="js/admin.js"></script>
   <script>
+    // Sidebar collapse toggle (persisted)
+    function toggleSidebar() {
+      const layout = document.getElementById('admin-layout');
+      const collapsed = layout.classList.toggle('collapsed');
+      localStorage.setItem('admin_sidebar_collapsed', collapsed ? '1' : '0');
+      setTimeout(() => map && map.invalidateSize(), 200);
+    }
+    (function restoreSidebar() {
+      if (localStorage.getItem('admin_sidebar_collapsed') === '1') {
+        document.getElementById('admin-layout').classList.add('collapsed');
+      }
+    })();
+
+    // Apply saved section visibility from Settings page
+    (function applySettings() {
+      let cfg = {};
+      try { cfg = JSON.parse(localStorage.getItem('admin_sections') || '{}'); } catch {}
+      document.querySelectorAll('.admin-section[data-section]').forEach(el => {
+        const k = el.dataset.section;
+        if (cfg[k] === false) el.style.display = 'none';
+      });
+    })();
+
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js'));
     }

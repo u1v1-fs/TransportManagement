@@ -20,8 +20,10 @@ let replayPolyline = null, replayMarker = null, replayTimer = null;
 let pickMode = false, pickedCoords = null;
 let sosAlerts = [];
 let sysAlerts = [];
+let currentStopBusId = null;
+let pickBannerEl = null;
 
-// ---- Toast helper ----
+// ---- Toast ----
 function toast(msg, type = 'info') {
   const t = document.createElement('div');
   t.textContent = msg;
@@ -44,6 +46,7 @@ socket.on('connect', () => {
   socket.emit('request-students');
   socket.emit('request-sos');
   socket.emit('request-system-alerts');
+  loadPendingStops();
 });
 socket.on('disconnect', () => setConnectionUI(false));
 socket.on('connect_error', err => console.error('Socket error:', err.message));
@@ -60,12 +63,11 @@ async function loadState() {
   } catch (e) { toast('Failed to load data: ' + e.message, 'error'); }
 }
 
-// ---------- RENDERERS (with search filters) ----------
+// ---------- RENDERERS ----------
 function renderDrivers(drivers) {
   const q = (document.getElementById('search-drivers')?.value || '').toLowerCase();
   const filtered = drivers.filter(d =>
-    !q || d.id.toLowerCase().includes(q) || (d.name || '').toLowerCase().includes(q)
-  );
+    !q || d.id.toLowerCase().includes(q) || (d.name || '').toLowerCase().includes(q));
   document.getElementById('drivers-list').innerHTML = filtered.length
     ? filtered.map(d => `
         <div class="list-item">
@@ -81,8 +83,7 @@ function renderDrivers(drivers) {
 function renderBuses(buses) {
   const q = (document.getElementById('search-buses')?.value || '').toLowerCase();
   const filtered = buses.filter(b =>
-    !q || b.id.toLowerCase().includes(q) || (b.name || '').toLowerCase().includes(q)
-  );
+    !q || b.id.toLowerCase().includes(q) || (b.name || '').toLowerCase().includes(q));
   document.getElementById('buses-list').innerHTML = filtered.length
     ? filtered.map(b => `
         <div class="list-item">
@@ -99,8 +100,7 @@ function renderStudents(students) {
   const q = (document.getElementById('search-students')?.value || '').toLowerCase();
   const filtered = students.filter(s =>
     !q || s.id.toLowerCase().includes(q) || (s.name || '').toLowerCase().includes(q) ||
-    (s.busId || '').toLowerCase().includes(q)
-  );
+    (s.busId || '').toLowerCase().includes(q));
   document.getElementById('students-list').innerHTML = filtered.length
     ? filtered.map(s => `
         <div class="list-item">
@@ -123,6 +123,7 @@ function openModal(html) {
 }
 function closeModal() {
   document.getElementById('modal-backdrop').classList.remove('open');
+  if (pickMode) { pickMode = false; hidePickBanner(); }
 }
 window.closeModal = closeModal;
 
@@ -138,10 +139,11 @@ function driverOptions(selected) {
 
 async function loadStopOptions(busId, selectedStopId) {
   if (!busId) return `<option value="">— no bus selected —</option>`;
-  const r = await fetch(`/api/stops/${encodeURIComponent(busId)}`);
+  const r = await fetch(`/api/stops/${encodeURIComponent(busId)}?all=1`);
   const stops = await r.json();
-  if (!stops.length) return `<option value="">— no stops for this bus —</option>`;
-  return `<option value="">— none (use all stops) —</option>` + stops.map(s =>
+  const approved = stops.filter(s => s.status !== 'pending');
+  if (!approved.length) return `<option value="">— no stops for this bus —</option>`;
+  return `<option value="">— none (use all stops) —</option>` + approved.map(s =>
     `<option value="${s.id}" ${Number(s.id) === Number(selectedStopId) ? 'selected' : ''}>${s.name}</option>`
   ).join('');
 }
@@ -237,9 +239,7 @@ window.submitBus = async () => {
 
 window.removeBus = async (id) => {
   const hasStudents = masterState.students.some(s => s.busId === id);
-  const msg = hasStudents
-    ? `Bus ${id} has students assigned. Delete anyway?`
-    : `Delete bus ${id}?`;
+  const msg = hasStudents ? `Bus ${id} has students assigned. Delete anyway?` : `Delete bus ${id}?`;
   if (!confirm(msg)) return;
   await fetch(`/api/buses/${id}`, { method: 'DELETE' });
   await loadState();
@@ -322,7 +322,7 @@ window.removeStudent = async (id) => {
   toast(`Student ${id} deleted`, 'success');
 };
 
-// ---------- STOPS ----------
+// ---------- STOPS + PICK ON MAP ----------
 function populateBusSelects() {
   const opts = masterState.buses.map(b => `<option value="${b.id}">${b.id} – ${b.name}</option>`).join('');
   const s1 = document.getElementById('stops-bus-select');
@@ -334,7 +334,7 @@ function populateBusSelects() {
 
 async function renderStops(busId) {
   if (!busId) return;
-  const r = await fetch(`/api/stops/${encodeURIComponent(busId)}`);
+  const r = await fetch(`/api/stops/${encodeURIComponent(busId)}?all=1`);
   const stops = await r.json();
   const el = document.getElementById('stops-list');
 
@@ -346,22 +346,26 @@ async function renderStops(busId) {
     return;
   }
 
-  el.innerHTML = stops.map((s, idx) => `
-    <div class="list-item" draggable="true" data-stop-id="${s.id}"
-         ondragstart="dragStart(event, ${s.id})"
-         ondragover="event.preventDefault()"
-         ondrop="dropStop(event, ${s.id}, '${busId}')">
-      <div style="display:flex;align-items:center;gap:8px;">
-        <span style="color:#94a3b8;cursor:grab;">☰</span>
-        <div>
-          <div class="name">${idx + 1}. ${s.name}</div>
-          <div class="meta">${Number(s.lat).toFixed(4)}, ${Number(s.lng).toFixed(4)}</div>
+  el.innerHTML = stops.map((s, idx) => {
+    const pending = s.status === 'pending';
+    return `
+      <div class="list-item" draggable="${!pending}" data-stop-id="${s.id}"
+           ${pending ? '' : `ondragstart="dragStart(event, ${s.id})" ondragover="event.preventDefault()" ondrop="dropStop(event, ${s.id}, '${busId}')"`}>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span style="color:#94a3b8;cursor:${pending ? 'default' : 'grab'};">${pending ? '⏳' : '☰'}</span>
+          <div>
+            <div class="name">${pending ? '' : (idx + 1) + '. '}${s.name}${pending ? ' <span style="color:#fbbf24;font-size:.7rem;">PENDING</span>' : ''}</div>
+            <div class="meta">${Number(s.lat).toFixed(4)}, ${Number(s.lng).toFixed(4)}${pending ? ' · by ' + (s.proposedBy || 'driver') : ''}</div>
+          </div>
         </div>
-      </div>
-      <button class="del-btn" onclick="removeStop(${s.id},'${busId}')">✕</button>
-    </div>`).join('');
+        <div class="item-actions">
+          ${pending ? `<button class="edit-btn" onclick="approveStop(${s.id}, '${busId}')" title="Approve">✓</button>` : ''}
+          <button class="del-btn" onclick="removeStop(${s.id},'${busId}')">✕</button>
+        </div>
+      </div>`;
+  }).join('');
 
-  stops.forEach((s, idx) => {
+  stops.filter(s => s.status !== 'pending').forEach((s, idx) => {
     const m = L.circleMarker([s.lat, s.lng], { radius: 7, color: '#f59e0b', fillOpacity: 1 })
       .addTo(map).bindPopup(`${idx + 1}. ${s.name}`);
     stopMarkers.set(s.id, m);
@@ -374,7 +378,7 @@ window.dragStart = (e, id) => { dragStopId = id; };
 window.dropStop = async (e, targetId, busId) => {
   e.preventDefault();
   if (dragStopId === null || dragStopId === targetId) return;
-  const items = [...document.querySelectorAll('#stops-list .list-item')];
+  const items = [...document.querySelectorAll('#stops-list .list-item')].filter(el => el.draggable);
   const currentOrder = items.map(el => Number(el.dataset.stopId));
   const fromIdx = currentOrder.indexOf(dragStopId);
   const toIdx   = currentOrder.indexOf(targetId);
@@ -393,6 +397,7 @@ window.dropStop = async (e, targetId, busId) => {
 window.addStopPrompt = async () => {
   const busId = document.getElementById('stops-bus-select')?.value;
   if (!busId) return;
+  currentStopBusId = busId;
   pickedCoords = null;
   openModal(`
     <h2>Add Stop for ${busId}</h2>
@@ -410,19 +415,45 @@ window.addStopPrompt = async () => {
 
 window.enablePickMode = () => {
   pickMode = true;
-  document.getElementById('pick-status').textContent = 'Click anywhere on the map…';
+  document.getElementById('modal-backdrop').classList.remove('open');
+  showPickBanner();
 };
+
+function showPickBanner() {
+  if (pickBannerEl) return;
+  pickBannerEl = document.createElement('div');
+  pickBannerEl.textContent = '📍 Tap the map to choose the stop location…';
+  pickBannerEl.style.cssText = `
+    position: fixed; top: 70px; left: 50%; transform: translateX(-50%);
+    background: #1e293b; color: #e2e8f0; padding: 10px 18px;
+    border: 1px solid #3b82f6; border-radius: 10px;
+    font-size: 0.85rem; font-weight: 600; z-index: 10001;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.4);
+    animation: fadeSlideUp 0.25s ease;
+  `;
+  document.body.appendChild(pickBannerEl);
+}
+function hidePickBanner() {
+  if (pickBannerEl) { pickBannerEl.remove(); pickBannerEl = null; }
+}
 
 map.on('click', e => {
   if (!pickMode) return;
   pickedCoords = { lat: e.latlng.lat, lng: e.latlng.lng };
-  const latEl = document.getElementById('s-lat');
-  const lngEl = document.getElementById('s-lng');
-  if (latEl) latEl.value = e.latlng.lat.toFixed(6);
-  if (lngEl) lngEl.value = e.latlng.lng.toFixed(6);
-  const status = document.getElementById('pick-status');
-  if (status) status.textContent = `Selected: ${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;
   pickMode = false;
+  hidePickBanner();
+
+  openModal(`
+    <h2>Add Stop for ${currentStopBusId || ''}</h2>
+    <label>Stop Name</label><input type="text" id="s-name" placeholder="e.g. Rizal Park" />
+    <label>Latitude</label><input type="text" id="s-lat" value="${e.latlng.lat.toFixed(6)}" />
+    <label>Longitude</label><input type="text" id="s-lng" value="${e.latlng.lng.toFixed(6)}" />
+    <label>Order (1,2,3…)</label><input type="text" id="s-order" value="1" />
+    <p id="pick-status" style="font-size:0.75rem;color:#22c55e;margin-top:6px;">✅ Location selected</p>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitStop('${currentStopBusId}')">Save</button>
+    </div>`);
 });
 
 window.submitStop = async (busId) => {
@@ -438,6 +469,7 @@ window.submitStop = async (busId) => {
   closeModal();
   renderStops(busId);
   toast(`Stop "${name}" added`, 'success');
+  currentStopBusId = null;
 };
 
 window.removeStop = async (id, busId) => {
@@ -446,6 +478,54 @@ window.removeStop = async (id, busId) => {
   renderStops(busId);
   toast('Stop deleted', 'success');
 };
+
+// ---------- PENDING STOPS (from drivers) ----------
+async function loadPendingStops() {
+  try {
+    const r = await fetch('/api/stops/pending/all');
+    const rows = await r.json();
+    const el = document.getElementById('pending-stops-list');
+    const countEl = document.getElementById('pending-count');
+    if (countEl) countEl.textContent = rows.length;
+
+    if (!rows.length) {
+      el.innerHTML = '<p style="color:#94a3b8;font-size:.8rem">No pending stops.</p>';
+      return;
+    }
+    el.innerHTML = rows.map(s => `
+      <div class="list-item" style="border-left:3px solid #fbbf24;">
+        <div>
+          <div class="name">📥 ${s.name}</div>
+          <div class="meta">Bus ${s.busId} · by ${s.proposedBy || 'driver'}</div>
+          <div class="meta">${Number(s.lat).toFixed(4)}, ${Number(s.lng).toFixed(4)}</div>
+        </div>
+        <div class="item-actions">
+          <button class="edit-btn" onclick="approveStop(${s.id}, '${s.busId}')" title="Approve">✓</button>
+          <button class="del-btn" onclick="rejectStop(${s.id}, '${s.busId}')" title="Reject">✕</button>
+        </div>
+      </div>`).join('');
+  } catch (e) { console.warn('Pending stops error:', e); }
+}
+window.loadPendingStops = loadPendingStops;
+
+window.approveStop = async (id, busId) => {
+  if (!confirm('Approve this stop?')) return;
+  await fetch(`/api/stops/${id}/approve`, { method: 'POST' });
+  await loadPendingStops();
+  renderStops(busId);
+  toast('Stop approved', 'success');
+};
+
+window.rejectStop = async (id, busId) => {
+  if (!confirm('Reject and delete this proposed stop?')) return;
+  await fetch(`/api/stops/${id}/reject`, { method: 'POST' });
+  await loadPendingStops();
+  renderStops(busId);
+  toast('Stop rejected', 'success');
+};
+
+socket.on('stop-proposed', () => loadPendingStops());
+socket.on('stop-approved', () => loadPendingStops());
 
 // ---------- HISTORY ----------
 window.clearHistory = () => {
@@ -486,7 +566,6 @@ async function loadSosAlerts() {
     renderSosBanner();
     renderSosList();
   } catch (e) {
-    console.warn('SOS load skipped:', e.message);
     sosAlerts = [];
     renderSosBanner();
     renderSosList();
@@ -545,17 +624,10 @@ socket.on('sos-alert', payload => {
   renderSosList();
   window.alert(`🆘 SOS from ${payload.busId} (${payload.driverName || payload.driverId})`);
 });
-
-socket.on('sos-snapshot', list => {
-  sosAlerts = list;
-  renderSosBanner();
-  renderSosList();
-});
-
+socket.on('sos-snapshot', list => { sosAlerts = list; renderSosBanner(); renderSosList(); });
 socket.on('sos-acknowledged', payload => {
   sosAlerts = sosAlerts.filter(a => a.id !== payload.id);
-  renderSosBanner();
-  renderSosList();
+  renderSosBanner(); renderSosList();
 });
 
 // ---------- SYSTEM ALERTS ----------
@@ -567,7 +639,6 @@ async function loadSysAlerts() {
     renderSysBanner();
     renderSysList();
   } catch (e) {
-    console.warn('System alerts load skipped:', e.message);
     sysAlerts = [];
     renderSysBanner();
     renderSysList();
@@ -589,7 +660,6 @@ function renderSysList() {
   const countEl = document.getElementById('sys-count');
   if (!el) return;
   if (countEl) countEl.textContent = sysAlerts.length;
-
   if (!sysAlerts.length) {
     el.innerHTML = '<p style="color:#94a3b8;font-size:.8rem">No active alerts.</p>';
     return;
@@ -630,24 +700,16 @@ window.ackSysAlert = async (id) => {
 
 socket.on('system-alert', payload => {
   sysAlerts.unshift(payload);
-  renderSysBanner();
-  renderSysList();
+  renderSysBanner(); renderSysList();
   window.alert(`⚠️ ${payload.type} — ${payload.busId}: ${payload.message}`);
 });
-
-socket.on('system-alert-snapshot', list => {
-  sysAlerts = list;
-  renderSysBanner();
-  renderSysList();
-});
-
+socket.on('system-alert-snapshot', list => { sysAlerts = list; renderSysBanner(); renderSysList(); });
 socket.on('system-alert-acknowledged', payload => {
   sysAlerts = sysAlerts.filter(a => a.id !== payload.id);
-  renderSysBanner();
-  renderSysList();
+  renderSysBanner(); renderSysList();
 });
 
-// ---------- PARENT TELEGRAM LINKS ----------
+// ---------- PARENT TELEGRAM ----------
 async function loadParentTelegram() {
   try {
     const r = await fetch('/api/parent-telegram');
@@ -668,9 +730,7 @@ async function loadParentTelegram() {
         <button class="del-btn" onclick="removeTelegramLink(${l.id})">✕</button>
       </div>
     `).join('');
-  } catch (e) {
-    console.warn('Telegram links load skipped:', e.message);
-  }
+  } catch (e) { console.warn('TG links skipped:', e.message); }
 }
 
 window.removeTelegramLink = async (id) => {
@@ -680,7 +740,7 @@ window.removeTelegramLink = async (id) => {
   toast('Parent link removed', 'success');
 };
 
-// ---------- PARENT WHATSAPP LINKS ----------
+// ---------- PARENT WHATSAPP ----------
 async function loadParentWhatsApp() {
   try {
     const r = await fetch('/api/parent-whatsapp');
@@ -701,9 +761,7 @@ async function loadParentWhatsApp() {
         <button class="del-btn" onclick="removeWhatsAppLink(${l.id})">✕</button>
       </div>
     `).join('');
-  } catch (e) {
-    console.warn('WhatsApp links load skipped:', e.message);
-  }
+  } catch (e) { console.warn('WA links skipped:', e.message); }
 }
 
 window.addWhatsAppParent = () => {
@@ -714,16 +772,14 @@ window.addWhatsAppParent = () => {
     <label>Parent Phone Number</label>
     <input type="text" id="wa-phone" placeholder="919876543210" />
     <p style="font-size:0.7rem;color:#94a3b8;margin-top:4px;">
-      International format, digits only (no + or spaces).<br>
-      Example: 919876543210
+      International format, digits only (no + or spaces).<br>Example: 919876543210
     </p>
     <label>Parent Name</label>
     <input type="text" id="wa-name" placeholder="Parent name" />
     <div class="modal-actions">
       <button class="btn ghost" onclick="closeModal()">Cancel</button>
       <button class="btn" onclick="submitWhatsAppParent()">Link</button>
-    </div>
-  `);
+    </div>`);
 };
 
 window.submitWhatsAppParent = async () => {
@@ -731,16 +787,12 @@ window.submitWhatsAppParent = async () => {
   const phoneNumber = document.getElementById('wa-phone').value.trim();
   const parentName = document.getElementById('wa-name').value.trim();
   if (!studentId || !phoneNumber) return toast('Student ID and phone required', 'error');
-
   try {
     const r = await fetch('/api/parent-whatsapp', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ studentId, phoneNumber, parentName })
     });
-    if (!r.ok) {
-      const err = await r.json();
-      throw new Error(err.error || 'Link failed');
-    }
+    if (!r.ok) { const err = await r.json(); throw new Error(err.error || 'Link failed'); }
     closeModal();
     await loadParentWhatsApp();
     toast(`WhatsApp parent linked: ${phoneNumber}`, 'success');
@@ -754,7 +806,7 @@ window.removeWhatsAppLink = async (id) => {
   toast('WhatsApp link removed', 'success');
 };
 
-// ---------- DAILY REPORTS + CSV ----------
+// ---------- DAILY REPORTS ----------
 function getSelectedReportDate() {
   const el = document.getElementById('report-date');
   if (el && el.value) return el.value;
@@ -815,7 +867,7 @@ window.loadDailyReport = async () => {
   }
 };
 
-// ---------- DB INFO + EXPORT ----------
+// ---------- DB INFO ----------
 async function refreshDbInfo() {
   try {
     const r = await fetch('/api/db/info');
@@ -839,7 +891,9 @@ async function refreshDbInfo() {
       <div>⚠️ Alerts: ${d.counts.systemAlerts ?? 0}</div>
       <div>🔔 Push subs: ${d.counts.pushSubscriptions ?? 0}</div>
       <div>📱 Telegram links: ${d.counts.parentTelegram ?? 0}</div>
-      <div>📱 WhatsApp links: ${d.counts.parentWhatsapp ?? 0}</div>`;
+      <div>📱 WhatsApp links: ${d.counts.parentWhatsapp ?? 0}</div>
+      <div>🔑 Keys: ${d.counts.activationKeys ?? 0}</div>
+      <div>👤 Sessions: ${d.counts.sessions ?? 0}</div>`;
 
     const expEl = document.getElementById('db-exports');
     if (d.exports && d.exports.length) {
@@ -922,6 +976,7 @@ loadSosAlerts();
 loadSysAlerts();
 loadParentTelegram();
 loadParentWhatsApp();
+loadPendingStops();
 refreshDbInfo();
 (function initReports() {
   const el = document.getElementById('report-date');
@@ -933,3 +988,4 @@ setInterval(loadSosAlerts, 30000);
 setInterval(loadSysAlerts, 30000);
 setInterval(loadParentTelegram, 30000);
 setInterval(loadParentWhatsApp, 30000);
+setInterval(loadPendingStops, 15000);

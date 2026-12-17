@@ -41,12 +41,7 @@ const WHATSAPP_TEMPLATE_LANG = process.env.WHATSAPP_TEMPLATE_LANG || 'en_US';
 const WHATSAPP_API_VERSION = 'v21.0';
 const WHATSAPP_ENABLED = !!(WHATSAPP_TOKEN && WHATSAPP_PHONE_NUMBER_ID);
 
-const MODULE_PREFIX = {
-  DRIVER: 'DRV',
-  STUDENT: 'STU',
-  ADMIN: 'ADM',
-  DASHBOARD: 'DSH'
-};
+const MODULE_PREFIX = { DRIVER: 'DRV', STUDENT: 'STU', ADMIN: 'ADM', DASHBOARD: 'DSH' };
 
 // ============================================================
 // HELPERS
@@ -108,13 +103,19 @@ db.serialize(() => {
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     busId TEXT, driverId TEXT,
     startedAt INTEGER, endedAt INTEGER,
-    distanceM REAL DEFAULT 0,
-    avgSpeed REAL DEFAULT 0,
-    maxSpeed REAL DEFAULT 0,
-    points INTEGER DEFAULT 0
+    distanceM REAL DEFAULT 0, avgSpeed REAL DEFAULT 0,
+    maxSpeed REAL DEFAULT 0, points INTEGER DEFAULT 0
   )`);
   db.run(`CREATE TABLE IF NOT EXISTS locations (id INTEGER PRIMARY KEY AUTOINCREMENT, busId TEXT, lat REAL, lng REAL, speed REAL, heading REAL, ts INTEGER)`);
-  db.run(`CREATE TABLE IF NOT EXISTS stops (id INTEGER PRIMARY KEY AUTOINCREMENT, busId TEXT, name TEXT, lat REAL, lng REAL, sortOrder INTEGER DEFAULT 0)`);
+  db.run(`CREATE TABLE IF NOT EXISTS stops (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    busId TEXT, name TEXT, lat REAL, lng REAL,
+    sortOrder INTEGER DEFAULT 0,
+    status TEXT DEFAULT 'approved',
+    proposedBy TEXT,
+    proposedAt INTEGER,
+    approvedAt INTEGER
+  )`);
   db.run(`CREATE TABLE IF NOT EXISTS sos_alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     busId TEXT, driverId TEXT, driverName TEXT,
@@ -149,27 +150,21 @@ db.serialize(() => {
   )`);
   db.run(`CREATE TABLE IF NOT EXISTS activation_keys (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    key TEXT UNIQUE,
-    module TEXT,
-    label TEXT,
-    maxDevices INTEGER DEFAULT 1,
-    expiresAt INTEGER,
-    createdAt INTEGER,
-    revoked INTEGER DEFAULT 0,
+    key TEXT UNIQUE, module TEXT, label TEXT,
+    maxDevices INTEGER DEFAULT 1, expiresAt INTEGER,
+    createdAt INTEGER, revoked INTEGER DEFAULT 0,
     createdBy TEXT DEFAULT 'admin'
   )`);
   db.run(`CREATE TABLE IF NOT EXISTS key_devices (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    keyId INTEGER, key TEXT, deviceId TEXT,
-    module TEXT, firstSeen INTEGER, lastSeen INTEGER,
+    keyId INTEGER, key TEXT, deviceId TEXT, module TEXT,
+    firstSeen INTEGER, lastSeen INTEGER,
     UNIQUE(key, deviceId)
   )`);
   db.run(`CREATE TABLE IF NOT EXISTS sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    keyId INTEGER, key TEXT, deviceId TEXT,
-    module TEXT, refId TEXT,
-    ip TEXT, userAgent TEXT,
-    loginAt INTEGER, logoutAt INTEGER,
+    keyId INTEGER, key TEXT, deviceId TEXT, module TEXT, refId TEXT,
+    ip TEXT, userAgent TEXT, loginAt INTEGER, logoutAt INTEGER,
     active INTEGER DEFAULT 1
   )`);
 
@@ -187,9 +182,12 @@ db.serialize(() => {
     if (err && !String(err.message).includes('duplicate column')) { /* ignore */ }
   });
   ['distanceM REAL DEFAULT 0', 'avgSpeed REAL DEFAULT 0', 'maxSpeed REAL DEFAULT 0', 'points INTEGER DEFAULT 0']
-    .forEach(col => {
-      db.run(`ALTER TABLE trips ADD COLUMN ${col}`, err => { /* ignore dup */ });
-    });
+    .forEach(col => { db.run(`ALTER TABLE trips ADD COLUMN ${col}`, () => {}); });
+  // Stops status migration for older DBs
+  db.run(`ALTER TABLE stops ADD COLUMN status TEXT DEFAULT 'approved'`, () => {});
+  db.run(`ALTER TABLE stops ADD COLUMN proposedBy TEXT`, () => {});
+  db.run(`ALTER TABLE stops ADD COLUMN proposedAt INTEGER`, () => {});
+  db.run(`ALTER TABLE stops ADD COLUMN approvedAt INTEGER`, () => {});
 });
 
 const runQuery = (sql, p = []) => new Promise((res, rej) =>
@@ -389,8 +387,8 @@ async function seedDefaults() {
       { name: 'City Center', lat: 17.2900, lng: 78.5120, sortOrder: 4 }
     ];
     for (const s of demo)
-      await runQuery('INSERT INTO stops (busId,name,lat,lng,sortOrder) VALUES (?,?,?,?,?)',
-        ['BUS-01', s.name, s.lat, s.lng, s.sortOrder]);
+      await runQuery('INSERT INTO stops (busId,name,lat,lng,sortOrder,status) VALUES (?,?,?,?,?,?)',
+        ['BUS-01', s.name, s.lat, s.lng, s.sortOrder, 'approved']);
   }
   const b2 = await getQuery("SELECT COUNT(*) AS c FROM stops WHERE busId='BUS-02'");
   if (b2.c === 0) {
@@ -400,8 +398,8 @@ async function seedDefaults() {
       { name: 'Tech Park', lat: 17.3000, lng: 78.5400, sortOrder: 3 }
     ];
     for (const s of demo2)
-      await runQuery('INSERT INTO stops (busId,name,lat,lng,sortOrder) VALUES (?,?,?,?,?)',
-        ['BUS-02', s.name, s.lat, s.lng, s.sortOrder]);
+      await runQuery('INSERT INTO stops (busId,name,lat,lng,sortOrder,status) VALUES (?,?,?,?,?,?)',
+        ['BUS-02', s.name, s.lat, s.lng, s.sortOrder, 'approved']);
   }
 }
 
@@ -448,7 +446,7 @@ async function sendPushToSub(sub, payload) {
 }
 
 async function checkArrivalNotifications(busId, lat, lng) {
-  const stops = await allQuery('SELECT * FROM stops WHERE busId=? ORDER BY sortOrder ASC, id ASC', [busId]);
+  const stops = await allQuery("SELECT * FROM stops WHERE busId=? AND status='approved' ORDER BY sortOrder ASC, id ASC", [busId]);
   if (!stops.length) return;
   const subs = await allQuery('SELECT * FROM push_subscriptions WHERE busId=?', [busId]);
   if (!subs.length) return;
@@ -506,7 +504,7 @@ async function checkSpeeding(busId, driverId, lat, lng, speedKmh) {
 }
 
 async function checkRouteDeviation(busId, driverId, lat, lng, speedKmh) {
-  const stops = await allQuery('SELECT * FROM stops WHERE busId=?', [busId]);
+  const stops = await allQuery("SELECT * FROM stops WHERE busId=? AND status='approved'", [busId]);
   if (!stops.length) return;
   let minDist = Infinity;
   for (const s of stops) {
@@ -962,11 +960,26 @@ app.post('/api/login', async (req, res) => {
   if (!rateLimit('login:' + req.ip, 30)) return res.status(429).json({ error: 'Too many attempts' });
   const { role, id, key, deviceId } = req.body;
 
-  if (role === 'admin')     return res.json({ ok: true, profile: { role: 'admin', id: 'admin' } });
-  if (role === 'dashboard') return res.json({ ok: true, profile: { role: 'dashboard', id: 'dashboard' } });
+  // Admin requires activation key
+  if (role === 'admin') {
+    if (!key || !deviceId) return res.status(403).json({ error: 'Activation key + deviceId required' });
+    const valid = await validateKey(String(key).trim().toUpperCase(), 'ADMIN', deviceId);
+    if (!valid.ok) return res.status(403).json({ error: valid.reason });
+    const sess = await runQuery(
+      `INSERT INTO sessions (keyId,key,deviceId,module,refId,ip,userAgent,loginAt,active)
+       VALUES (?,?,?,?,?,?,?,?,1)`,
+      [valid.key.id, valid.key.key, deviceId, 'ADMIN', 'admin',
+       req.ip || '', String(req.headers['user-agent'] || '').slice(0, 200), Date.now()]);
+    return res.json({ ok: true, profile: { role: 'admin', id: 'admin', keyId: valid.key.id, key: valid.key.key, sessionId: sess.id, expiresAt: valid.key.expiresAt } });
+  }
 
+  // Dashboard — no activation key required (restricted by username on index page)
+  if (role === 'dashboard') {
+    return res.json({ ok: true, profile: { role: 'dashboard', id: 'dashboard' } });
+  }
+
+  // Driver / Student require activation keys
   if (!key || !deviceId) return res.status(403).json({ error: 'Activation key + deviceId required' });
-
   const moduleName = role === 'driver' ? 'DRIVER' : role === 'student' ? 'STUDENT' : null;
   if (!moduleName) return res.status(400).json({ error: 'unknown role' });
 
@@ -995,27 +1008,78 @@ app.post('/api/login', async (req, res) => {
 });
 
 // ============================================================
-// STOPS
+// STOPS — includes pending / approved workflow
 // ============================================================
 app.get('/api/stops/:busId', async (req, res) => {
-  res.json(await allQuery('SELECT * FROM stops WHERE busId=? ORDER BY sortOrder ASC, id ASC', [cleanId(req.params.busId)]));
+  // Student view asks only approved; admin passes ?all=1 to also see pending
+  const busId = cleanId(req.params.busId);
+  const includePending = req.query.all === '1';
+  const sql = includePending
+    ? 'SELECT * FROM stops WHERE busId=? ORDER BY sortOrder ASC, id ASC'
+    : "SELECT * FROM stops WHERE busId=? AND status='approved' ORDER BY sortOrder ASC, id ASC";
+  res.json(await allQuery(sql, [busId]));
 });
+
+app.get('/api/stops/pending/all', async (_req, res) => {
+  try {
+    const rows = await allQuery("SELECT * FROM stops WHERE status='pending' ORDER BY proposedAt DESC");
+    res.json(rows);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Admin adds a stop (approved by default unless body.pending=true)
 app.post('/api/stops', async (req, res) => {
   const busId = cleanId(req.body.busId);
   const name = String(req.body.name || '').slice(0, 80);
   const lat = safeFloat(req.body.lat);
   const lng = safeFloat(req.body.lng);
   const sortOrder = Number(req.body.sortOrder) || 0;
+  const status = req.body.pending ? 'pending' : 'approved';
+  const proposedBy = req.body.proposedBy || 'admin';
   if (!busId || !name) return res.status(400).json({ error: 'busId and name required' });
   if (!lat || !lng) return res.status(400).json({ error: 'valid lat, lng required' });
-  const r = await runQuery('INSERT INTO stops (busId,name,lat,lng,sortOrder) VALUES (?,?,?,?,?)', [busId, name, lat, lng, sortOrder]);
-  res.json({ id: r.id, busId, name, lat, lng, sortOrder });
+  const r = await runQuery(
+    `INSERT INTO stops (busId,name,lat,lng,sortOrder,status,proposedBy,proposedAt,approvedAt)
+     VALUES (?,?,?,?,?,?,?,?,?)`,
+    [busId, name, lat, lng, sortOrder, status, proposedBy, Date.now(), status === 'approved' ? Date.now() : null]);
+  const row = await getQuery('SELECT * FROM stops WHERE id=?', [r.id]);
+  if (status === 'approved') {
+    io.to('admins').emit('stop-added', row);
+    io.to('dashboard').emit('stop-added', row);
+  } else {
+    io.to('admins').emit('stop-proposed', row);
+    io.to('dashboard').emit('stop-proposed', row);
+  }
+  res.json(row);
 });
+
+app.post('/api/stops/:id/approve', async (req, res) => {
+  try {
+    await runQuery("UPDATE stops SET status='approved', approvedAt=? WHERE id=?", [Date.now(), req.params.id]);
+    const row = await getQuery('SELECT * FROM stops WHERE id=?', [req.params.id]);
+    io.to('admins').emit('stop-approved', row);
+    io.to('dashboard').emit('stop-approved', row);
+    io.to(`bus-${row.busId}`).emit('stop-approved', row);
+    res.json({ ok: true, stop: row });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/stops/:id/reject', async (req, res) => {
+  try {
+    const row = await getQuery('SELECT * FROM stops WHERE id=?', [req.params.id]);
+    await runQuery('DELETE FROM stops WHERE id=?', [req.params.id]);
+    io.to('admins').emit('stop-rejected', row);
+    io.to('dashboard').emit('stop-rejected', row);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.delete('/api/stops/:id', async (req, res) => {
   await runQuery('DELETE FROM stops WHERE id=?', [req.params.id]);
   await runQuery('UPDATE students SET stopId=NULL WHERE stopId=?', [req.params.id]);
   res.json({ ok: true });
 });
+
 app.post('/api/stops/reorder', async (req, res) => {
   const busId = cleanId(req.body.busId);
   const order = req.body.order;
@@ -1023,6 +1087,26 @@ app.post('/api/stops/reorder', async (req, res) => {
   for (let i = 0; i < order.length; i++)
     await runQuery('UPDATE stops SET sortOrder=? WHERE id=? AND busId=?', [i + 1, order[i], busId]);
   res.json({ ok: true });
+});
+
+// Driver proposes a stop → status pending, visible to admin for approval
+app.post('/api/stops/propose', async (req, res) => {
+  const busId = cleanId(req.body.busId);
+  const name = String(req.body.name || '').slice(0, 80);
+  const lat = safeFloat(req.body.lat);
+  const lng = safeFloat(req.body.lng);
+  const proposedBy = String(req.body.proposedBy || 'driver').slice(0, 40);
+  if (!busId || !name) return res.status(400).json({ error: 'busId and name required' });
+  if (!lat || !lng) return res.status(400).json({ error: 'valid lat, lng required' });
+
+  const r = await runQuery(
+    `INSERT INTO stops (busId,name,lat,lng,sortOrder,status,proposedBy,proposedAt)
+     VALUES (?,?,?,?,?,?,?,?)`,
+    [busId, name, lat, lng, 999, 'pending', proposedBy, Date.now()]);
+  const row = await getQuery('SELECT * FROM stops WHERE id=?', [r.id]);
+  io.to('admins').emit('stop-proposed', row);
+  io.to('dashboard').emit('stop-proposed', row);
+  res.json(row);
 });
 
 // ============================================================
@@ -1044,7 +1128,7 @@ app.get('/api/eta/student/:studentId', async (req, res) => {
   const s = await getQuery('SELECT * FROM students WHERE id=?', [cleanId(req.params.studentId)]);
   if (!s) return res.status(404).json({ error: 'student not found' });
   if (!s.stopId) return res.json({ stop: null, eta: null });
-  const stop = await getQuery('SELECT * FROM stops WHERE id=?', [s.stopId]);
+  const stop = await getQuery("SELECT * FROM stops WHERE id=? AND status='approved'", [s.stopId]);
   if (!stop) return res.json({ stop: null, eta: null });
   const current = activeBuses.get(s.busId);
   if (!current) return res.json({ stop, eta: null, distance_m: null, live: false });
@@ -1061,7 +1145,7 @@ app.get('/api/eta/:busId', async (req, res) => {
   const busId = cleanId(req.params.busId);
   const current = activeBuses.get(busId);
   if (!current) return res.status(404).json({ error: 'bus not live' });
-  const stops = await allQuery('SELECT * FROM stops WHERE busId=? ORDER BY sortOrder ASC, id ASC', [busId]);
+  const stops = await allQuery("SELECT * FROM stops WHERE busId=? AND status='approved' ORDER BY sortOrder ASC, id ASC", [busId]);
   if (!stops.length) return res.json({ etas: [] });
   const results = [];
   for (const s of stops) {
@@ -1129,10 +1213,10 @@ io.on('connection', socket => {
   const uid = cleanId(userId);
   const bid = cleanId(busId);
 
-  // Enforce activation key for driver/student on socket connect
-  if (role === 'driver' || role === 'student') {
+  // Enforce key for driver, student, admin (dashboard is open)
+  if (role === 'driver' || role === 'student' || role === 'admin') {
     if (!key || !deviceId) { socket.disconnect(true); return; }
-    const moduleName = role === 'driver' ? 'DRIVER' : 'STUDENT';
+    const moduleName = role === 'driver' ? 'DRIVER' : role === 'student' ? 'STUDENT' : 'ADMIN';
     validateKey(String(key).toUpperCase(), moduleName, String(deviceId)).then(v => {
       if (!v.ok) socket.disconnect(true);
     });
