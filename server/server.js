@@ -23,6 +23,18 @@ const io = new Server(server, {
 app.use(express.json({ limit: '1mb' }));
 
 // ============================================================
+// CORS FOR REST ENDPOINTS (needed for local keygen.html)
+// ============================================================
+app.use((req, res, next) => {
+  res.header('Access-Control-Allow-Origin', '*');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+  res.header('Access-Control-Max-Age', '86400');
+  if (req.method === 'OPTIONS') return res.status(204).end();
+  next();
+});
+
+// ============================================================
 // CONFIG
 // ============================================================
 const DB_CAPACITY_MB = Number(process.env.DB_CAPACITY_MB || 25);
@@ -183,7 +195,6 @@ db.serialize(() => {
   });
   ['distanceM REAL DEFAULT 0', 'avgSpeed REAL DEFAULT 0', 'maxSpeed REAL DEFAULT 0', 'points INTEGER DEFAULT 0']
     .forEach(col => { db.run(`ALTER TABLE trips ADD COLUMN ${col}`, () => {}); });
-  // Stops status migration for older DBs
   db.run(`ALTER TABLE stops ADD COLUMN status TEXT DEFAULT 'approved'`, () => {});
   db.run(`ALTER TABLE stops ADD COLUMN proposedBy TEXT`, () => {});
   db.run(`ALTER TABLE stops ADD COLUMN proposedAt INTEGER`, () => {});
@@ -960,7 +971,6 @@ app.post('/api/login', async (req, res) => {
   if (!rateLimit('login:' + req.ip, 30)) return res.status(429).json({ error: 'Too many attempts' });
   const { role, id, key, deviceId } = req.body;
 
-  // Admin requires activation key
   if (role === 'admin') {
     if (!key || !deviceId) return res.status(403).json({ error: 'Activation key + deviceId required' });
     const valid = await validateKey(String(key).trim().toUpperCase(), 'ADMIN', deviceId);
@@ -973,12 +983,10 @@ app.post('/api/login', async (req, res) => {
     return res.json({ ok: true, profile: { role: 'admin', id: 'admin', keyId: valid.key.id, key: valid.key.key, sessionId: sess.id, expiresAt: valid.key.expiresAt } });
   }
 
-  // Dashboard — no activation key required (restricted by username on index page)
   if (role === 'dashboard') {
     return res.json({ ok: true, profile: { role: 'dashboard', id: 'dashboard' } });
   }
 
-  // Driver / Student require activation keys
   if (!key || !deviceId) return res.status(403).json({ error: 'Activation key + deviceId required' });
   const moduleName = role === 'driver' ? 'DRIVER' : role === 'student' ? 'STUDENT' : null;
   if (!moduleName) return res.status(400).json({ error: 'unknown role' });
@@ -1008,10 +1016,9 @@ app.post('/api/login', async (req, res) => {
 });
 
 // ============================================================
-// STOPS — includes pending / approved workflow
+// STOPS
 // ============================================================
 app.get('/api/stops/:busId', async (req, res) => {
-  // Student view asks only approved; admin passes ?all=1 to also see pending
   const busId = cleanId(req.params.busId);
   const includePending = req.query.all === '1';
   const sql = includePending
@@ -1027,7 +1034,6 @@ app.get('/api/stops/pending/all', async (_req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// Admin adds a stop (approved by default unless body.pending=true)
 app.post('/api/stops', async (req, res) => {
   const busId = cleanId(req.body.busId);
   const name = String(req.body.name || '').slice(0, 80);
@@ -1089,7 +1095,6 @@ app.post('/api/stops/reorder', async (req, res) => {
   res.json({ ok: true });
 });
 
-// Driver proposes a stop → status pending, visible to admin for approval
 app.post('/api/stops/propose', async (req, res) => {
   const busId = cleanId(req.body.busId);
   const name = String(req.body.name || '').slice(0, 80);
@@ -1213,7 +1218,6 @@ io.on('connection', socket => {
   const uid = cleanId(userId);
   const bid = cleanId(busId);
 
-  // Enforce key for driver, student, admin (dashboard is open)
   if (role === 'driver' || role === 'student' || role === 'admin') {
     if (!key || !deviceId) { socket.disconnect(true); return; }
     const moduleName = role === 'driver' ? 'DRIVER' : role === 'student' ? 'STUDENT' : 'ADMIN';
