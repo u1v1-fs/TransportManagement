@@ -10,13 +10,44 @@
   <link rel="icon" href="/icon-192.png" type="image/png" />
   <meta name="theme-color" content="#1e293b" />
   <style>
-    .admin-section { margin-bottom: 18px; }
-    .admin-section h3 {
-      font-size: 0.78rem; text-transform: uppercase;
-      color: #94a3b8; letter-spacing: 0.6px;
-      margin-bottom: 8px; display: flex;
-      justify-content: space-between; align-items: center;
+    /* Admin sidebar scrolls vertically */
+    .layout { display: grid; grid-template-columns: 360px 1fr; flex: 1; overflow: hidden; min-height: 0; }
+    .sidebar {
+      background: var(--card);
+      padding: 12px 14px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      border-right: 1px solid #334155;
+      min-height: 0;
+      height: 100%;
+      scrollbar-width: thin;
+      scrollbar-color: #475569 #1e293b;
     }
+    .sidebar::-webkit-scrollbar { width: 8px; }
+    .sidebar::-webkit-scrollbar-track { background: #1e293b; }
+    .sidebar::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+    .sidebar::-webkit-scrollbar-thumb:hover { background: #64748b; }
+
+    .admin-section { margin-bottom: 14px; border: 1px solid #334155; border-radius: 10px; padding: 8px 10px; background: rgba(15,23,42,0.4); }
+    .admin-section h3 {
+      font-size: 0.78rem; text-transform: uppercase; color: #94a3b8;
+      letter-spacing: 0.6px; margin: 0;
+      display: flex; justify-content: space-between; align-items: center;
+      cursor: pointer; user-select: none;
+    }
+    .admin-section h3 .sec-title { display:flex; align-items:center; gap:6px; }
+    .admin-section h3 .sec-actions { display:flex; align-items:center; gap:6px; }
+    .collapse-toggle {
+      background: #334155; color: #e2e8f0; border: none;
+      width: 22px; height: 22px; border-radius: 6px;
+      cursor: pointer; font-size: 0.85rem; font-weight: 700;
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 0; line-height: 1;
+    }
+    .collapse-toggle:hover { background: #475569; }
+    .section-body { margin-top: 8px; }
+    .section-body.hidden { display: none; }
+
     .add-btn {
       font-size: 0.72rem; padding: 3px 8px; background: #3b82f6;
       color: white; border: none; border-radius: 6px;
@@ -47,20 +78,14 @@
       padding: 22px; width: 360px; max-width: 90vw;
     }
     .modal h2 { font-size: 1rem; margin-bottom: 14px; }
-    .modal label {
-      display: block; font-size: 0.75rem; color: #94a3b8;
-      margin-bottom: 4px; margin-top: 10px;
-    }
+    .modal label { display: block; font-size: 0.75rem; color: #94a3b8; margin-bottom: 4px; margin-top: 10px; }
     .modal input[type="text"], .modal select {
       width: 100%; padding: 8px 10px; border-radius: 6px;
       border: 1px solid #475569; background: #0f172a; color: #e2e8f0; font-size: 0.85rem;
     }
-    .modal .checkbox-row {
-      display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 0.85rem;
-    }
+    .modal .checkbox-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 0.85rem; }
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 
-    /* Collapsible sidebar */
     .layout.collapsed { grid-template-columns: 0 1fr; }
     .layout.collapsed .sidebar { padding: 0; border-right: none; overflow: hidden; }
     .sidebar-toggle {
@@ -109,100 +134,189 @@
       <aside class="sidebar" id="admin-sidebar">
 
         <div class="admin-section" data-section="drivers">
-          <h3>🚐 Drivers <button class="add-btn" onclick="addDriver()">+ Add</button></h3>
-          <input type="text" id="search-drivers" class="select-box" placeholder="🔍 Search drivers…"
-                 oninput="renderDrivers(masterState.drivers)" />
-          <div id="drivers-list"></div>
+          <h3 onclick="toggleSection('drivers', event)">
+            <span class="sec-title">🚐 Drivers</span>
+            <span class="sec-actions">
+              <button class="add-btn" onclick="event.stopPropagation(); addDriver()">+ Add</button>
+              <button class="collapse-toggle" data-toggle="drivers">–</button>
+            </span>
+          </h3>
+          <div class="section-body" data-body="drivers">
+            <input type="text" id="search-drivers" class="select-box" placeholder="🔍 Search drivers…"
+                   oninput="renderDrivers(masterState.drivers)" />
+            <div id="drivers-list"></div>
+          </div>
         </div>
 
         <div class="admin-section" data-section="buses">
-          <h3>🚌 Buses <button class="add-btn" onclick="addBus()">+ Add</button></h3>
-          <input type="text" id="search-buses" class="select-box" placeholder="🔍 Search buses…"
-                 oninput="renderBuses(masterState.buses)" />
-          <div id="buses-list"></div>
+          <h3 onclick="toggleSection('buses', event)">
+            <span class="sec-title">🚌 Buses</span>
+            <span class="sec-actions">
+              <button class="add-btn" onclick="event.stopPropagation(); addBus()">+ Add</button>
+              <button class="collapse-toggle" data-toggle="buses">–</button>
+            </span>
+          </h3>
+          <div class="section-body" data-body="buses">
+            <input type="text" id="search-buses" class="select-box" placeholder="🔍 Search buses…"
+                   oninput="renderBuses(masterState.buses)" />
+            <div id="buses-list"></div>
+          </div>
         </div>
 
         <div class="admin-section" data-section="students">
-          <h3>🎒 Students <button class="add-btn" onclick="addStudent()">+ Add</button></h3>
-          <input type="text" id="search-students" class="select-box" placeholder="🔍 Search students…"
-                 oninput="renderStudents(masterState.students)" />
-          <div id="students-list"></div>
+          <h3 onclick="toggleSection('students', event)">
+            <span class="sec-title">🎒 Students</span>
+            <span class="sec-actions">
+              <button class="add-btn" onclick="event.stopPropagation(); addStudent()">+ Add</button>
+              <button class="collapse-toggle" data-toggle="students">–</button>
+            </span>
+          </h3>
+          <div class="section-body" data-body="students">
+            <input type="text" id="search-students" class="select-box" placeholder="🔍 Search students…"
+                   oninput="renderStudents(masterState.students)" />
+            <div id="students-list"></div>
+          </div>
         </div>
 
         <div class="admin-section" data-section="sos">
-          <h3>🆘 SOS Alerts <span id="sos-count" style="color:#f87171;">0</span></h3>
-          <div id="sos-list"><p style="color:#94a3b8;font-size:.8rem">No active SOS.</p></div>
+          <h3 onclick="toggleSection('sos', event)">
+            <span class="sec-title">🆘 SOS Alerts <span id="sos-count" style="color:#f87171;">0</span></span>
+            <span class="sec-actions">
+              <button class="collapse-toggle" data-toggle="sos">–</button>
+            </span>
+          </h3>
+          <div class="section-body" data-body="sos">
+            <div id="sos-list"><p style="color:#94a3b8;font-size:.8rem">No active SOS.</p></div>
+          </div>
         </div>
 
         <div class="admin-section" data-section="system-alerts">
-          <h3>⚠️ System Alerts <span id="sys-count" style="color:#fbbf24;">0</span></h3>
-          <div id="sys-list"><p style="color:#94a3b8;font-size:.8rem">No active alerts.</p></div>
+          <h3 onclick="toggleSection('system-alerts', event)">
+            <span class="sec-title">⚠️ System Alerts <span id="sys-count" style="color:#fbbf24;">0</span></span>
+            <span class="sec-actions">
+              <button class="collapse-toggle" data-toggle="system-alerts">–</button>
+            </span>
+          </h3>
+          <div class="section-body" data-body="system-alerts">
+            <div id="sys-list"><p style="color:#94a3b8;font-size:.8rem">No active alerts.</p></div>
+          </div>
         </div>
 
         <div class="admin-section" data-section="pending-stops">
-          <h3>📥 Pending Stops <span id="pending-count" style="color:#fbbf24;">0</span></h3>
-          <div id="pending-stops-list"><p style="color:#94a3b8;font-size:.8rem">No pending stops.</p></div>
+          <h3 onclick="toggleSection('pending-stops', event)">
+            <span class="sec-title">📥 Pending Stops <span id="pending-count" style="color:#fbbf24;">0</span></span>
+            <span class="sec-actions">
+              <button class="collapse-toggle" data-toggle="pending-stops">–</button>
+            </span>
+          </h3>
+          <div class="section-body" data-body="pending-stops">
+            <div id="pending-stops-list"><p style="color:#94a3b8;font-size:.8rem">No pending stops.</p></div>
+          </div>
         </div>
 
         <div class="admin-section" data-section="telegram">
-          <h3>📱 Parent Telegram</h3>
-          <div id="telegram-list" style="font-size:0.75rem;">
-            <p style="color:#94a3b8;">No parents linked yet.</p>
+          <h3 onclick="toggleSection('telegram', event)">
+            <span class="sec-title">📱 Parent Telegram</span>
+            <span class="sec-actions">
+              <button class="collapse-toggle" data-toggle="telegram">–</button>
+            </span>
+          </h3>
+          <div class="section-body" data-body="telegram">
+            <div id="telegram-list" style="font-size:0.75rem;">
+              <p style="color:#94a3b8;">No parents linked yet.</p>
+            </div>
           </div>
         </div>
 
         <div class="admin-section" data-section="whatsapp">
-          <h3>📱 Parent WhatsApp <button class="add-btn" onclick="addWhatsAppParent()">+ Link</button></h3>
-          <div id="whatsapp-list" style="font-size:0.75rem;">
-            <p style="color:#94a3b8;">No WhatsApp parents linked yet.</p>
+          <h3 onclick="toggleSection('whatsapp', event)">
+            <span class="sec-title">📱 Parent WhatsApp</span>
+            <span class="sec-actions">
+              <button class="add-btn" onclick="event.stopPropagation(); addWhatsAppParent()">+ Link</button>
+              <button class="collapse-toggle" data-toggle="whatsapp">–</button>
+            </span>
+          </h3>
+          <div class="section-body" data-body="whatsapp">
+            <div id="whatsapp-list" style="font-size:0.75rem;">
+              <p style="color:#94a3b8;">No WhatsApp parents linked yet.</p>
+            </div>
           </div>
-        </div>
-
-        <div class="admin-section" data-section="keys">
-          <h3>🔑 Activation Keys</h3>
-          <a class="btn" href="/keygen.html" target="_blank"
-             style="display:block;text-align:center;text-decoration:none;padding:9px;border-radius:8px;margin-bottom:6px">
-            Open Key Generator →
-          </a>
         </div>
 
         <div class="admin-section" data-section="stops">
-          <h3>🚏 Stops <button class="add-btn" onclick="addStopPrompt()">+ Add</button></h3>
-          <select id="stops-bus-select" class="select-box" onchange="renderStops(this.value)"></select>
-          <div id="stops-list"></div>
+          <h3 onclick="toggleSection('stops', event)">
+            <span class="sec-title">🚏 Stops</span>
+            <span class="sec-actions">
+              <button class="add-btn" onclick="event.stopPropagation(); addStopPrompt()">+ Add</button>
+              <button class="collapse-toggle" data-toggle="stops">–</button>
+            </span>
+          </h3>
+          <div class="section-body" data-body="stops">
+            <select id="stops-bus-select" class="select-box" onchange="renderStops(this.value)"></select>
+            <div id="stops-list"></div>
+          </div>
         </div>
 
         <div class="admin-section" data-section="history">
-          <h3>🕒 Trip History</h3>
-          <select id="history-bus-select" class="select-box"></select>
-          <button class="btn" style="width:100%" onclick="loadHistory()">▶ Replay last trip</button>
-          <button class="btn ghost" style="width:100%;margin-top:6px" onclick="clearHistory()">Clear replay</button>
+          <h3 onclick="toggleSection('history', event)">
+            <span class="sec-title">🕒 Trip History</span>
+            <span class="sec-actions">
+              <button class="collapse-toggle" data-toggle="history">–</button>
+            </span>
+          </h3>
+          <div class="section-body" data-body="history">
+            <select id="history-bus-select" class="select-box"></select>
+            <button class="btn" style="width:100%" onclick="loadHistory()">▶ Replay last trip</button>
+            <button class="btn ghost" style="width:100%;margin-top:6px" onclick="clearHistory()">Clear replay</button>
+          </div>
         </div>
 
         <div class="admin-section" data-section="reports">
-          <h3>📈 Daily Reports</h3>
-          <input type="date" id="report-date" class="select-box" onchange="loadDailyReport()" />
-          <button class="btn" style="width:100%;margin-bottom:6px" onclick="loadDailyReport()">🔄 Refresh</button>
-          <a id="csv-download-link" class="btn ghost"
-             style="display:block;text-align:center;text-decoration:none;padding:8px;border-radius:8px;margin-bottom:6px"
-             href="#" download>⬇ Download CSV</a>
-          <div id="report-summary" style="font-size:0.8rem;margin-top:6px;">
-            <p style="color:#94a3b8;">Pick a date to load report.</p>
+          <h3 onclick="toggleSection('reports', event)">
+            <span class="sec-title">📈 Daily Reports</span>
+            <span class="sec-actions">
+              <button class="collapse-toggle" data-toggle="reports">–</button>
+            </span>
+          </h3>
+          <div class="section-body" data-body="reports">
+            <input type="date" id="report-date" class="select-box" onchange="loadDailyReport()" />
+            <button class="btn" style="width:100%;margin-bottom:6px" onclick="loadDailyReport()">🔄 Refresh</button>
+            <a id="csv-download-link" class="btn ghost"
+               style="display:block;text-align:center;text-decoration:none;padding:8px;border-radius:8px;margin-bottom:6px"
+               href="#" download>⬇ Download CSV</a>
+            <div id="report-summary" style="font-size:0.8rem;margin-top:6px;">
+              <p style="color:#94a3b8;">Pick a date to load report.</p>
+            </div>
+            <div id="report-trips" style="font-size:0.75rem;margin-top:10px;"></div>
           </div>
-          <div id="report-trips" style="font-size:0.75rem;margin-top:10px;"></div>
         </div>
 
         <div class="admin-section" data-section="database">
-          <h3>💾 Database</h3>
-          <div id="db-info" class="stat-box" style="font-size:0.8rem;">Loading DB info…</div>
-          <button class="btn" style="width:100%;margin-bottom:6px" onclick="manualExport()">📦 Export &amp; Cleanup now</button>
-          <div id="db-exports" style="font-size:0.75rem;"></div>
+          <h3 onclick="toggleSection('database', event)">
+            <span class="sec-title">💾 Database</span>
+            <span class="sec-actions">
+              <button class="collapse-toggle" data-toggle="database">–</button>
+            </span>
+          </h3>
+          <div class="section-body" data-body="database">
+            <div id="db-info" class="stat-box" style="font-size:0.8rem;">Loading DB info…</div>
+            <button class="btn" style="width:100%;margin-bottom:6px" onclick="manualExport()">📦 Export &amp; Cleanup now</button>
+            <div id="db-exports" style="font-size:0.75rem;"></div>
+          </div>
         </div>
 
         <div class="admin-section" data-section="live">
-          <h3>📡 Live Vehicles</h3>
-          <div id="live-list"></div>
+          <h3 onclick="toggleSection('live', event)">
+            <span class="sec-title">📡 Live Vehicles</span>
+            <span class="sec-actions">
+              <button class="collapse-toggle" data-toggle="live">–</button>
+            </span>
+          </h3>
+          <div class="section-body" data-body="live">
+            <div id="live-list"></div>
+          </div>
         </div>
+
       </aside>
 
       <div class="map-wrap"><div id="map"></div></div>
@@ -219,7 +333,7 @@
   <script src="js/socket-client.js"></script>
   <script src="js/admin.js"></script>
   <script>
-    // Sidebar collapse toggle (persisted)
+    // Sidebar collapse toggle (whole panel)
     function toggleSidebar() {
       const layout = document.getElementById('admin-layout');
       const collapsed = layout.classList.toggle('collapsed');
@@ -239,6 +353,37 @@
       document.querySelectorAll('.admin-section[data-section]').forEach(el => {
         const k = el.dataset.section;
         if (cfg[k] === false) el.style.display = 'none';
+      });
+    })();
+
+    // Per-section collapse state
+    const SECTION_STATE_KEY = 'admin_section_collapsed';
+    function getSectionState() {
+      try { return JSON.parse(localStorage.getItem(SECTION_STATE_KEY) || '{}'); } catch { return {}; }
+    }
+    function setSectionState(s) {
+      localStorage.setItem(SECTION_STATE_KEY, JSON.stringify(s));
+    }
+    function toggleSection(key, event) {
+      if (event) event.stopPropagation();
+      const body = document.querySelector(`.section-body[data-body="${key}"]`);
+      const btn  = document.querySelector(`.collapse-toggle[data-toggle="${key}"]`);
+      if (!body) return;
+      const hidden = body.classList.toggle('hidden');
+      if (btn) btn.textContent = hidden ? '+' : '–';
+      const state = getSectionState();
+      state[key] = hidden;
+      setSectionState(state);
+    }
+    (function restoreSectionState() {
+      const state = getSectionState();
+      Object.keys(state).forEach(key => {
+        if (state[key] === true) {
+          const body = document.querySelector(`.section-body[data-body="${key}"]`);
+          const btn  = document.querySelector(`.collapse-toggle[data-toggle="${key}"]`);
+          if (body) body.classList.add('hidden');
+          if (btn)  btn.textContent = '+';
+        }
       });
     })();
 
