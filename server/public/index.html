@@ -107,6 +107,26 @@
 
     let pendingActivation = null;
 
+    // ---- Activation cache per role ----
+    function getActivation(role) {
+      try {
+        const raw = localStorage.getItem(`transport_act_${role}`);
+        if (!raw) return null;
+        const data = JSON.parse(raw);
+        if (data.expiresAt && Date.now() > data.expiresAt) {
+          localStorage.removeItem(`transport_act_${role}`);
+          return null;
+        }
+        return data;
+      } catch { return null; }
+    }
+    function saveActivation(role, id, key, expiresAt) {
+      localStorage.setItem(`transport_act_${role}`, JSON.stringify({ id, key, expiresAt }));
+    }
+    function clearActivation(role) {
+      localStorage.removeItem(`transport_act_${role}`);
+    }
+
     function showPortals(username) {
       document.getElementById('portal-grid').classList.add('visible');
       document.getElementById('login-box').style.display = 'none';
@@ -153,6 +173,16 @@
     }
 
     async function quickLogin(role, id) {
+      const act = getActivation(role);
+      if (act && act.id === id && act.key) {
+        try {
+          await login(role, id, act.key);
+          window.location.href = role + '.html';
+          return;
+        } catch (e) {
+          clearActivation(role);
+        }
+      }
       openActivation(role, id);
     }
 
@@ -160,7 +190,6 @@
       const stored = (localStorage.getItem('transport_username') || '').trim();
 
       if (role === 'dashboard') {
-        // No activation key for dashboard — restricted by Habib username only
         if (!isPowerUser(stored)) return alert('Dashboard access is restricted.');
         try {
           await login('dashboard', 'dashboard');
@@ -171,11 +200,28 @@
 
       if (role === 'admin') {
         if (!isPowerUser(stored)) return alert('Admin access is restricted.');
+        const act = getActivation('admin');
+        if (act && act.key) {
+          try {
+            await login('admin', 'admin', act.key);
+            window.location.href = 'admin.html';
+            return;
+          } catch (e) { clearActivation('admin'); }
+        }
         openActivation('admin', 'admin');
         return;
       }
 
       const lastId = getLastId(role);
+      const act = getActivation(role);
+      if (act && act.id && act.key) {
+        try {
+          await login(role, act.id, act.key);
+          window.location.href = role + '.html';
+          return;
+        } catch (e) { clearActivation(role); }
+      }
+
       const id = prompt(`Enter your ${role === 'driver' ? 'Driver ID' : 'Student ID'}:`, lastId);
       if (!id) return;
       openActivation(role, id.trim());
@@ -216,7 +262,8 @@
       const errEl = document.getElementById('act-error');
       if (!key) { errEl.textContent = 'Activation key required'; return; }
       try {
-        await login(role, id, key);
+        const profile = await login(role, id, key);
+        saveActivation(role, id, key, profile.expiresAt || 0);
         document.getElementById('activation-modal').style.display = 'none';
         window.location.href = role + '.html';
       } catch (e) {
@@ -234,6 +281,19 @@
       document.getElementById('username').value = savedUser;
       showPortals(savedUser);
     }
+
+    // Optional: if a portal-specific page was opened directly (bookmark)
+    // and activation is already saved, redirect straight to the portal.
+    (function autoResumeFromQuery() {
+      const params = new URLSearchParams(location.search);
+      const role = params.get('role');
+      if (role && ['driver','student','admin'].includes(role)) {
+        const act = getActivation(role);
+        if (act && act.key) {
+          window.location.href = role + '.html';
+        }
+      }
+    })();
   </script>
 
   <script>
