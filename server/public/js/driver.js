@@ -44,7 +44,6 @@ function initSocket() {
     setConnectionUI(true);
     document.getElementById('status-banner').className   = 'status-banner on';
     document.getElementById('status-banner').textContent = '🟢 Connected — ready';
-    document.getElementById('start-btn').disabled = false;
     socket.emit('request-my-students');
   });
   socket.on('connect_error', err => { console.error('Socket connect_error:', err.message); setConnectionUI(false); });
@@ -166,7 +165,7 @@ function triggerSOS() {
   }
 }
 
-// ---------- PROPOSE STOP (pending admin approval) ----------
+// ---------- PROPOSE STOP ----------
 function startPickStop() {
   pickMode = true;
   showPickBanner('📍 Tap the map to choose the new stop location…');
@@ -208,6 +207,39 @@ map.on('click', async e => {
   }
 });
 
+// ---------- SHIFT SCHEDULE CHECK ----------
+async function checkSchedule() {
+  try {
+    const r = await fetch(`/api/schedules/check?driverId=${encodeURIComponent(DRIVER_ID)}`);
+    const data = await r.json();
+    const box = document.getElementById('schedule-status');
+    const win = document.getElementById('schedule-window');
+
+    if (!data.active) {
+      box.textContent = 'No active shift';
+      box.style.color = '#f87171';
+      win.textContent = 'Contact Admin to assign a shift.';
+      document.getElementById('start-btn').disabled = true;
+      return false;
+    }
+
+    const s = data.schedule;
+    box.textContent = `${s.label || 'Shift'} ${s.startTime}–${s.endTime}`;
+    box.style.color = '#22c55e';
+    win.textContent = `Date: ${s.date} · Bus: ${s.busId || '—'}`;
+    document.getElementById('start-btn').disabled = false;
+
+    await fetch('/api/schedules/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scheduleId: s.id, driverId: DRIVER_ID, busId: BUS_ID })
+    });
+    return true;
+  } catch (e) {
+    console.error('Schedule check failed:', e);
+    return false;
+  }
+}
+
 document.getElementById('start-btn').onclick = startTrip;
 document.getElementById('stop-btn').onclick  = stopTrip;
 const sosBtn = document.getElementById('sos-btn');
@@ -216,3 +248,5 @@ const proposeBtn = document.getElementById('propose-stop-btn');
 if (proposeBtn) proposeBtn.onclick = startPickStop;
 
 initSocket();
+checkSchedule();
+setInterval(checkSchedule, 60000);

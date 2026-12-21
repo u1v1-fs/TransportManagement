@@ -10,18 +10,13 @@
   <link rel="icon" href="/icon-192.png" type="image/png" />
   <meta name="theme-color" content="#1e293b" />
   <style>
-    /* Admin sidebar scrolls vertically */
     .layout { display: grid; grid-template-columns: 360px 1fr; flex: 1; overflow: hidden; min-height: 0; }
     .sidebar {
-      background: var(--card);
-      padding: 12px 14px;
-      overflow-y: auto;
-      overflow-x: hidden;
+      background: var(--card); padding: 12px 14px;
+      overflow-y: auto; overflow-x: hidden;
       border-right: 1px solid #334155;
-      min-height: 0;
-      height: 100%;
-      scrollbar-width: thin;
-      scrollbar-color: #475569 #1e293b;
+      min-height: 0; height: 100%;
+      scrollbar-width: thin; scrollbar-color: #475569 #1e293b;
     }
     .sidebar::-webkit-scrollbar { width: 8px; }
     .sidebar::-webkit-scrollbar-track { background: #1e293b; }
@@ -79,7 +74,7 @@
     }
     .modal h2 { font-size: 1rem; margin-bottom: 14px; }
     .modal label { display: block; font-size: 0.75rem; color: #94a3b8; margin-bottom: 4px; margin-top: 10px; }
-    .modal input[type="text"], .modal select {
+    .modal input[type="text"], .modal input[type="date"], .modal input[type="time"], .modal select {
       width: 100%; padding: 8px 10px; border-radius: 6px;
       border: 1px solid #475569; background: #0f172a; color: #e2e8f0; font-size: 0.85rem;
     }
@@ -104,7 +99,7 @@
   <div class="app">
     <div class="topbar">
       <div style="display:flex;align-items:center;gap:10px;">
-        <button class="sidebar-toggle" id="sidebar-toggle" onclick="toggleSidebar()" title="Collapse/Expand sidebar">☰</button>
+        <button class="sidebar-toggle" onclick="toggleSidebar()" title="Collapse/Expand sidebar">☰</button>
         <img src="/icon-192.png" alt="Logo" style="width:28px;height:28px;border-radius:50%;object-fit:cover;" />
         <h1>⚙️ Admin Management</h1>
       </div>
@@ -243,6 +238,20 @@
           </div>
         </div>
 
+        <div class="admin-section" data-section="schedules">
+          <h3 onclick="toggleSection('schedules', event)">
+            <span class="sec-title">🕒 Driver Schedules</span>
+            <span class="sec-actions">
+              <button class="add-btn" onclick="event.stopPropagation(); addSchedulePrompt()">+ Add</button>
+              <button class="collapse-toggle" data-toggle="schedules">–</button>
+            </span>
+          </h3>
+          <div class="section-body" data-body="schedules">
+            <input type="date" id="sched-filter-date" class="select-box" onchange="renderSchedules()" />
+            <div id="schedules-list"></div>
+          </div>
+        </div>
+
         <div class="admin-section" data-section="stops">
           <h3 onclick="toggleSection('stops', event)">
             <span class="sec-title">🚏 Stops</span>
@@ -333,7 +342,6 @@
   <script src="js/socket-client.js"></script>
   <script src="js/admin.js"></script>
   <script>
-    // Sidebar collapse toggle (whole panel)
     function toggleSidebar() {
       const layout = document.getElementById('admin-layout');
       const collapsed = layout.classList.toggle('collapsed');
@@ -346,7 +354,6 @@
       }
     })();
 
-    // Apply saved section visibility from Settings page
     (function applySettings() {
       let cfg = {};
       try { cfg = JSON.parse(localStorage.getItem('admin_sections') || '{}'); } catch {}
@@ -356,14 +363,11 @@
       });
     })();
 
-    // Per-section collapse state
     const SECTION_STATE_KEY = 'admin_section_collapsed';
     function getSectionState() {
       try { return JSON.parse(localStorage.getItem(SECTION_STATE_KEY) || '{}'); } catch { return {}; }
     }
-    function setSectionState(s) {
-      localStorage.setItem(SECTION_STATE_KEY, JSON.stringify(s));
-    }
+    function setSectionState(s) { localStorage.setItem(SECTION_STATE_KEY, JSON.stringify(s)); }
     function toggleSection(key, event) {
       if (event) event.stopPropagation();
       const body = document.querySelector(`.section-body[data-body="${key}"]`);

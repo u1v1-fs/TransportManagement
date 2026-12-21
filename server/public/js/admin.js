@@ -23,7 +23,6 @@ let sysAlerts = [];
 let currentStopBusId = null;
 let pickBannerEl = null;
 
-// ---- Toast ----
 function toast(msg, type = 'info') {
   const t = document.createElement('div');
   t.textContent = msg;
@@ -322,7 +321,7 @@ window.removeStudent = async (id) => {
   toast(`Student ${id} deleted`, 'success');
 };
 
-// ---------- STOPS + PICK ON MAP ----------
+// ---------- STOPS ----------
 function populateBusSelects() {
   const opts = masterState.buses.map(b => `<option value="${b.id}">${b.id} – ${b.name}</option>`).join('');
   const s1 = document.getElementById('stops-bus-select');
@@ -479,7 +478,7 @@ window.removeStop = async (id, busId) => {
   toast('Stop deleted', 'success');
 };
 
-// ---------- PENDING STOPS (from drivers) ----------
+// ---------- PENDING STOPS ----------
 async function loadPendingStops() {
   try {
     const r = await fetch('/api/stops/pending/all');
@@ -526,6 +525,137 @@ window.rejectStop = async (id, busId) => {
 
 socket.on('stop-proposed', () => loadPendingStops());
 socket.on('stop-approved', () => loadPendingStops());
+
+// ---------- DRIVER SCHEDULES ----------
+function initSchedDate() {
+  const el = document.getElementById('sched-filter-date');
+  if (el && !el.value) el.value = new Date().toISOString().slice(0, 10);
+}
+
+window.addSchedulePrompt = () => {
+  const today = new Date().toISOString().slice(0, 10);
+  openModal(`
+    <h2>Add Driver Shift</h2>
+    <label>Driver</label>
+    <select id="sc-driver">${driverOptions('')}</select>
+    <label>Bus</label>
+    <select id="sc-bus">${busOptions('')}</select>
+    <label>Date (for one-time shifts)</label>
+    <input type="date" id="sc-date" value="${today}" />
+    <label>Start Time</label>
+    <input type="time" id="sc-start" value="07:00" />
+    <label>End Time</label>
+    <input type="time" id="sc-end" value="09:00" />
+    <label>Repeat Days (optional: 1,2,3,4,5)</label>
+    <input type="text" id="sc-days" placeholder="e.g. 1,2,3,4,5 (Mon–Fri)" />
+    <label>Label</label>
+    <input type="text" id="sc-label" placeholder="Morning route" />
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitSchedule()">Save</button>
+    </div>`);
+};
+
+window.submitSchedule = async () => {
+  const driverId = document.getElementById('sc-driver').value;
+  const busId = document.getElementById('sc-bus').value;
+  const date = document.getElementById('sc-date').value;
+  const startTime = document.getElementById('sc-start').value;
+  const endTime = document.getElementById('sc-end').value;
+  const daysOfWeek = document.getElementById('sc-days').value.trim();
+  const label = document.getElementById('sc-label').value.trim();
+  if (!driverId || !busId || !date || !startTime || !endTime) return toast('All fields required', 'error');
+  const driver = masterState.drivers.find(d => d.id === driverId);
+  await fetch('/api/schedules', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ driverId, driverName: driver?.name || '', busId, date, startTime, endTime, daysOfWeek, label })
+  });
+  closeModal();
+  renderSchedules();
+  toast('Shift added', 'success');
+};
+
+async function renderSchedules() {
+  initSchedDate();
+  const date = document.getElementById('sched-filter-date').value;
+  const el = document.getElementById('schedules-list');
+  if (!date) return;
+
+  try {
+    const [schedRes, attRes] = await Promise.all([
+      fetch(`/api/schedules`),
+      fetch(`/api/schedules/attendance?date=${encodeURIComponent(date)}`)
+    ]);
+    const allSched = await schedRes.json();
+    const attList = await attRes.json();
+
+    const dayOfWeek = String(new Date(date + 'T00:00:00').getDay());
+    const schedForDay = allSched.filter(s => {
+      if (s.date === date) return true;
+      if (s.daysOfWeek && s.daysOfWeek.split(',').map(x => x.trim()).includes(dayOfWeek)) return true;
+      return false;
+    });
+
+    if (!schedForDay.length) {
+      el.innerHTML = `<p style="color:#94a3b8;font-size:.8rem">No shifts on ${date}.</p>`;
+      return;
+    }
+
+    el.innerHTML = schedForDay.map(s => {
+      const att = attList.find(a => a.scheduleId === s.id && a.date === date);
+      const status = att?.status || 'pending';
+      const followUp = att?.followUp;
+      const badgeColor = status === 'completed' ? '#22c55e'
+        : status === 'in_trip' ? '#38bdf8'
+        : status === 'logged_in' ? '#fbbf24'
+        : status === 'missed' ? '#ef4444' : '#94a3b8';
+      const fuTag = followUp && followUp !== 'resolved'
+        ? `<div class="meta" style="color:#f87171;">⚠️ ${followUp.replace('_',' ')}</div>` : '';
+
+      return `
+        <div class="list-item" style="flex-direction:column;align-items:flex-start;">
+          <div style="display:flex;justify-content:space-between;width:100%;">
+            <div>
+              <div class="name">${s.label || 'Shift'} · ${s.startTime}–${s.endTime}</div>
+              <div class="meta">Driver: ${s.driverName || s.driverId} · Bus: ${s.busId || '—'}</div>
+              ${att?.loginAt ? `<div class="meta">Login: ${new Date(att.loginAt).toLocaleTimeString()}</div>` : ''}
+              ${att?.tripStartAt ? `<div class="meta">Trip: ${new Date(att.tripStartAt).toLocaleTimeString()} → ${att.tripEndAt ? new Date(att.tripEndAt).toLocaleTimeString() : 'active'}</div>` : ''}
+              ${fuTag}
+            </div>
+            <div style="text-align:right;">
+              <span style="background:${badgeColor};color:#fff;padding:2px 8px;border-radius:6px;font-size:0.72rem;font-weight:700;">${status.toUpperCase()}</span>
+            </div>
+          </div>
+          <div class="item-actions" style="margin-top:8px;">
+            ${att && followUp && followUp !== 'resolved' ? `<button class="edit-btn" onclick="resolveFollowUp(${att.id})">✓ Resolve follow-up</button>` : ''}
+            <button class="del-btn" onclick="deleteSchedule(${s.id})">✕ Delete shift</button>
+          </div>
+        </div>`;
+    }).join('');
+  } catch (e) { console.error('Schedules render:', e); }
+}
+window.renderSchedules = renderSchedules;
+
+window.deleteSchedule = async (id) => {
+  if (!confirm('Delete this shift?')) return;
+  await fetch(`/api/schedules/${id}`, { method: 'DELETE' });
+  renderSchedules();
+  toast('Shift deleted', 'success');
+};
+
+window.resolveFollowUp = async (attendanceId) => {
+  const note = prompt('Resolution note (optional):', '');
+  if (note === null) return;
+  await fetch(`/api/schedules/attendance/${attendanceId}/resolve`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ note })
+  });
+  renderSchedules();
+  toast('Follow-up resolved', 'success');
+};
+
+socket.on('schedule-updated', () => renderSchedules());
+socket.on('followup-resolved', () => renderSchedules());
 
 // ---------- HISTORY ----------
 window.clearHistory = () => {
@@ -893,7 +1023,9 @@ async function refreshDbInfo() {
       <div>📱 Telegram links: ${d.counts.parentTelegram ?? 0}</div>
       <div>📱 WhatsApp links: ${d.counts.parentWhatsapp ?? 0}</div>
       <div>🔑 Keys: ${d.counts.activationKeys ?? 0}</div>
-      <div>👤 Sessions: ${d.counts.sessions ?? 0}</div>`;
+      <div>👤 Sessions: ${d.counts.sessions ?? 0}</div>
+      <div>🕒 Schedules: ${d.counts.driverSchedules ?? 0}</div>
+      <div>📋 Attendance: ${d.counts.scheduleAttendance ?? 0}</div>`;
 
     const expEl = document.getElementById('db-exports');
     if (d.exports && d.exports.length) {
@@ -989,3 +1121,5 @@ setInterval(loadSysAlerts, 30000);
 setInterval(loadParentTelegram, 30000);
 setInterval(loadParentWhatsApp, 30000);
 setInterval(loadPendingStops, 15000);
+setInterval(renderSchedules, 20000);
+renderSchedules();

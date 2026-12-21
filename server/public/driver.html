@@ -45,6 +45,12 @@
           <div class="value" id="bus-id" style="font-size:1rem">—</div>
         </div>
 
+        <div class="stat-box" id="schedule-box" style="border-left:3px solid #fbbf24;">
+          <div class="label">Shift</div>
+          <div class="value" id="schedule-status" style="font-size:0.95rem">Checking…</div>
+          <div class="meta" id="schedule-window" style="color:#94a3b8;font-size:0.75rem;"></div>
+        </div>
+
         <div class="status-banner off" id="status-banner">⚪ Trip not started</div>
 
         <button class="btn success" id="start-btn" style="width:100%;margin-bottom:10px" disabled>▶ Start Trip</button>
@@ -55,9 +61,11 @@
           🆘 SOS EMERGENCY
         </button>
         <div id="sos-status" style="color:#f87171;font-size:0.8rem;text-align:center;margin-bottom:14px;"></div>
+
         <button class="btn ghost" id="propose-stop-btn" style="width:100%;margin-bottom:14px">
           📍 Propose a Stop
         </button>
+
         <h2>Students on my bus</h2>
         <div id="students-list">
           <p style="color:#94a3b8;font-size:.85rem">No trackable students.</p>
@@ -71,8 +79,6 @@
           <div class="label">Last GPS</div>
           <div class="value" id="last-gps" style="font-size:.85rem">—</div>
         </div>
-
-
       </aside>
 
       <div class="map-wrap"><div id="map"></div></div>

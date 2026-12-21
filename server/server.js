@@ -44,6 +44,7 @@ const SPEEDING_THRESHOLD_KMH = Number(process.env.SPEED_LIMIT_KMH || 60);
 const DEVIATION_THRESHOLD_M = Number(process.env.DEVIATION_LIMIT_M || 250);
 const SPEEDING_CONSECUTIVE = 3;
 const ALERT_COOLDOWN_MS = 5 * 60 * 1000;
+const SCHEDULE_GRACE_MIN = 10;
 
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const WHATSAPP_TOKEN = process.env.WHATSAPP_TOKEN || '';
@@ -69,6 +70,38 @@ function rateLimit(key, maxPerMinute) {
   bucket.count++;
   rateBuckets.set(key, bucket);
   return bucket.count <= maxPerMinute;
+}
+
+// Schedule helpers
+function todayStr(d = new Date()) {
+  const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, '0'), day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+function nowHm(d = new Date()) {
+  const h = String(d.getHours()).padStart(2, '0');
+  const m = String(d.getMinutes()).padStart(2, '0');
+  return `${h}:${m}`;
+}
+function dayOfWeek(d = new Date()) { return String(d.getDay()); }
+
+function hmToMin(hm) {
+  const [h, m] = String(hm || '0:0').split(':');
+  return Number(h) * 60 + Number(m);
+}
+function isScheduleActive(sched, nowDate = new Date()) {
+  if (!sched) return false;
+  if (sched.daysOfWeek) {
+    const days = sched.daysOfWeek.split(',').map(x => x.trim());
+    if (!days.includes(dayOfWeek(nowDate))) return false;
+  } else {
+    if (sched.date !== todayStr(nowDate)) return false;
+  }
+  const hm = hmToMin(nowHm(nowDate));
+  return hm >= hmToMin(sched.startTime) && hm <= hmToMin(sched.endTime);
+}
+async function getActiveScheduleForDriver(driverId, nowDate = new Date()) {
+  const rows = await allQuery('SELECT * FROM driver_schedules WHERE driverId=?', [driverId]);
+  return rows.find(s => isScheduleActive(s, nowDate)) || null;
 }
 
 // ============================================================
@@ -124,9 +157,7 @@ db.serialize(() => {
     busId TEXT, name TEXT, lat REAL, lng REAL,
     sortOrder INTEGER DEFAULT 0,
     status TEXT DEFAULT 'approved',
-    proposedBy TEXT,
-    proposedAt INTEGER,
-    approvedAt INTEGER
+    proposedBy TEXT, proposedAt INTEGER, approvedAt INTEGER
   )`);
   db.run(`CREATE TABLE IF NOT EXISTS sos_alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -179,6 +210,19 @@ db.serialize(() => {
     ip TEXT, userAgent TEXT, loginAt INTEGER, logoutAt INTEGER,
     active INTEGER DEFAULT 1
   )`);
+  db.run(`CREATE TABLE IF NOT EXISTS driver_schedules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    driverId TEXT, driverName TEXT, busId TEXT,
+    date TEXT, startTime TEXT, endTime TEXT,
+    daysOfWeek TEXT, label TEXT,
+    createdAt INTEGER, createdBy TEXT DEFAULT 'admin'
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS schedule_attendance (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scheduleId INTEGER, driverId TEXT, busId TEXT, date TEXT,
+    loginAt INTEGER, tripStartAt INTEGER, tripEndAt INTEGER,
+    status TEXT, followUp TEXT, followUpAt INTEGER, followUpNote TEXT
+  )`);
 
   // Indexes
   db.run(`CREATE INDEX IF NOT EXISTS idx_locations_bus_ts ON locations(busId, ts)`);
@@ -188,13 +232,13 @@ db.serialize(() => {
   db.run(`CREATE INDEX IF NOT EXISTS idx_stops_bus ON stops(busId, sortOrder)`);
   db.run(`CREATE INDEX IF NOT EXISTS idx_keys_module ON activation_keys(module)`);
   db.run(`CREATE INDEX IF NOT EXISTS idx_sessions_key ON sessions(keyId)`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_sched_driver ON driver_schedules(driverId)`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_att_schedule ON schedule_attendance(scheduleId, date)`);
 
   // Safe migrations
-  db.run(`ALTER TABLE students ADD COLUMN stopId INTEGER`, err => {
-    if (err && !String(err.message).includes('duplicate column')) { /* ignore */ }
-  });
+  db.run(`ALTER TABLE students ADD COLUMN stopId INTEGER`, () => {});
   ['distanceM REAL DEFAULT 0', 'avgSpeed REAL DEFAULT 0', 'maxSpeed REAL DEFAULT 0', 'points INTEGER DEFAULT 0']
-    .forEach(col => { db.run(`ALTER TABLE trips ADD COLUMN ${col}`, () => {}); });
+    .forEach(col => db.run(`ALTER TABLE trips ADD COLUMN ${col}`, () => {}));
   db.run(`ALTER TABLE stops ADD COLUMN status TEXT DEFAULT 'approved'`, () => {});
   db.run(`ALTER TABLE stops ADD COLUMN proposedBy TEXT`, () => {});
   db.run(`ALTER TABLE stops ADD COLUMN proposedAt INTEGER`, () => {});
@@ -552,6 +596,20 @@ async function stopTrip(busId) {
   return { tripId: trip.tripId, busId, endedAt };
 }
 
+async function raiseFollowUp(type, message, sched) {
+  const ts = Date.now();
+  const r = await runQuery(
+    `INSERT INTO system_alerts (busId,driverId,driverName,type,message,lat,lng,speed,ts,acknowledged)
+     VALUES (?,?,?,?,?,?,?,?,?,0)`,
+    [sched?.busId || 'SCHED', sched?.driverId || 'scheduler', sched?.driverName || 'Scheduler',
+     type, message, 0, 0, 0, ts]);
+  const alert = await getQuery('SELECT * FROM system_alerts WHERE id=?', [r.id]);
+  io.to('admins').emit('system-alert', alert);
+  io.to('dashboard').emit('system-alert', alert);
+  console.log(`📌 Follow-up ${type}: ${message}`);
+  return alert;
+}
+
 // ============================================================
 // AUTO EXPORT
 // ============================================================
@@ -560,7 +618,7 @@ async function exportAndCleanup(reason = 'manual') {
   const filename = `export-${ts}.json`;
   const filePath = path.join(EXPORT_DIR, filename);
 
-  const [drivers, buses, students, stops, trips, locations, sos, subs, sysAlerts, parentTg, parentWa, keys, sessions] = await Promise.all([
+  const [drivers, buses, students, stops, trips, locations, sos, subs, sysAlerts, parentTg, parentWa, keys, sessions, scheds, att] = await Promise.all([
     allQuery('SELECT * FROM drivers'),
     allQuery('SELECT * FROM buses'),
     allQuery('SELECT * FROM students'),
@@ -573,7 +631,9 @@ async function exportAndCleanup(reason = 'manual') {
     allQuery('SELECT * FROM parent_telegram'),
     allQuery('SELECT * FROM parent_whatsapp'),
     allQuery('SELECT * FROM activation_keys'),
-    allQuery('SELECT * FROM sessions')
+    allQuery('SELECT * FROM sessions'),
+    allQuery('SELECT * FROM driver_schedules'),
+    allQuery('SELECT * FROM schedule_attendance')
   ]);
 
   const payload = {
@@ -585,13 +645,15 @@ async function exportAndCleanup(reason = 'manual') {
       stops: stops.length, trips: trips.length, locations: locations.length,
       sos: sos.length, pushSubscriptions: subs.length,
       systemAlerts: sysAlerts.length, parentTelegram: parentTg.length,
-      parentWhatsapp: parentWa.length, activationKeys: keys.length, sessions: sessions.length
+      parentWhatsapp: parentWa.length, activationKeys: keys.length, sessions: sessions.length,
+      driverSchedules: scheds.length, scheduleAttendance: att.length
     },
     data: {
       drivers, buses, students, stops, trips, locations,
       sos_alerts: sos, push_subscriptions: subs,
       system_alerts: sysAlerts, parent_telegram: parentTg, parent_whatsapp: parentWa,
-      activation_keys: keys, sessions
+      activation_keys: keys, sessions,
+      driver_schedules: scheds, schedule_attendance: att
     }
   };
   fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf-8');
@@ -622,7 +684,7 @@ function scheduleAutoExportCheck() {
 // ============================================================
 app.get('/api/db/info', async (_req, res) => {
   try {
-    const [d, b, s, st, tr, lo, so, ps, sa, pt, pw, ak, ses] = await Promise.all([
+    const [d, b, s, st, tr, lo, so, ps, sa, pt, pw, ak, ses, sc, at] = await Promise.all([
       getQuery('SELECT COUNT(*) AS c FROM drivers'),
       getQuery('SELECT COUNT(*) AS c FROM buses'),
       getQuery('SELECT COUNT(*) AS c FROM students'),
@@ -635,7 +697,9 @@ app.get('/api/db/info', async (_req, res) => {
       getQuery('SELECT COUNT(*) AS c FROM parent_telegram'),
       getQuery('SELECT COUNT(*) AS c FROM parent_whatsapp'),
       getQuery('SELECT COUNT(*) AS c FROM activation_keys'),
-      getQuery('SELECT COUNT(*) AS c FROM sessions')
+      getQuery('SELECT COUNT(*) AS c FROM sessions'),
+      getQuery('SELECT COUNT(*) AS c FROM driver_schedules'),
+      getQuery('SELECT COUNT(*) AS c FROM schedule_attendance')
     ]);
     const size = getDbSizeBytes();
     const cap = DB_CAPACITY_MB * 1024 * 1024;
@@ -658,7 +722,8 @@ app.get('/api/db/info', async (_req, res) => {
         drivers: d.c, buses: b.c, students: s.c, stops: st.c,
         trips: tr.c, locations: lo.c, sos: so.c, pushSubscriptions: ps.c,
         systemAlerts: sa.c, parentTelegram: pt.c, parentWhatsapp: pw.c,
-        activationKeys: ak.c, sessions: ses.c
+        activationKeys: ak.c, sessions: ses.c,
+        driverSchedules: sc.c, scheduleAttendance: at.c
       },
       exports
     });
@@ -671,6 +736,89 @@ app.post('/api/db/export', async (_req, res) => {
 });
 
 app.use('/exports', express.static(EXPORT_DIR));
+
+// ============================================================
+// DRIVER SCHEDULES
+// ============================================================
+app.get('/api/schedules', async (_req, res) => {
+  try {
+    const rows = await allQuery('SELECT * FROM driver_schedules ORDER BY date DESC, startTime ASC');
+    res.json(rows);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/schedules/attendance', async (req, res) => {
+  try {
+    const date = req.query.date || todayStr();
+    const rows = await allQuery('SELECT * FROM schedule_attendance WHERE date=? ORDER BY id DESC', [date]);
+    res.json(rows);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/schedules', async (req, res) => {
+  const { driverId, driverName, busId, date, startTime, endTime, daysOfWeek, label } = req.body;
+  if (!driverId || !date || !startTime || !endTime) {
+    return res.status(400).json({ error: 'driverId, date, startTime, endTime required' });
+  }
+  const r = await runQuery(
+    `INSERT INTO driver_schedules (driverId,driverName,busId,date,startTime,endTime,daysOfWeek,label,createdAt)
+     VALUES (?,?,?,?,?,?,?,?,?)`,
+    [cleanId(driverId), String(driverName || '').slice(0,80), cleanId(busId),
+     date, startTime, endTime, daysOfWeek || '', String(label || '').slice(0,120), Date.now()]
+  );
+  res.json(await getQuery('SELECT * FROM driver_schedules WHERE id=?', [r.id]));
+});
+
+app.delete('/api/schedules/:id', async (req, res) => {
+  await runQuery('DELETE FROM driver_schedules WHERE id=?', [req.params.id]);
+  res.json({ ok: true });
+});
+
+app.post('/api/schedules/attendance/:id/resolve', async (req, res) => {
+  try {
+    await runQuery(
+      `UPDATE schedule_attendance SET followUp='resolved', followUpAt=?, followUpNote=? WHERE id=?`,
+      [Date.now(), String(req.body.note || '').slice(0, 200), req.params.id]);
+    const row = await getQuery('SELECT * FROM schedule_attendance WHERE id=?', [req.params.id]);
+    io.to('admins').emit('followup-resolved', row);
+    io.to('dashboard').emit('followup-resolved', row);
+    res.json({ ok: true, attendance: row });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/schedules/check', async (req, res) => {
+  const driverId = cleanId(req.query.driverId);
+  if (!driverId) return res.status(400).json({ error: 'driverId required' });
+  try {
+    const active = await getActiveScheduleForDriver(driverId);
+    if (!active) return res.json({ active: false });
+    let att = await getQuery('SELECT * FROM schedule_attendance WHERE scheduleId=? AND date=?', [active.id, todayStr()]);
+    if (!att) {
+      const r = await runQuery(
+        `INSERT INTO schedule_attendance (scheduleId,driverId,busId,date,status) VALUES (?,?,?,?,?)`,
+        [active.id, active.driverId, active.busId, todayStr(), 'pending']);
+      att = await getQuery('SELECT * FROM schedule_attendance WHERE id=?', [r.id]);
+    }
+    res.json({ active: true, schedule: active, attendance: att });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/schedules/login', async (req, res) => {
+  const { scheduleId, driverId, busId } = req.body;
+  try {
+    let row = await getQuery('SELECT * FROM schedule_attendance WHERE scheduleId=? AND date=?', [scheduleId, todayStr()]);
+    if (!row) {
+      const r = await runQuery(
+        `INSERT INTO schedule_attendance (scheduleId,driverId,busId,date,loginAt,status) VALUES (?,?,?,?,?,?)`,
+        [scheduleId, cleanId(driverId), cleanId(busId), todayStr(), Date.now(), 'logged_in']);
+      row = await getQuery('SELECT * FROM schedule_attendance WHERE id=?', [r.id]);
+    } else if (!row.loginAt) {
+      await runQuery('UPDATE schedule_attendance SET loginAt=?, status=? WHERE id=?', [Date.now(), 'logged_in', row.id]);
+      row = await getQuery('SELECT * FROM schedule_attendance WHERE id=?', [row.id]);
+    }
+    res.json({ ok: true, attendance: row });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 
 // ============================================================
 // ACTIVATION KEY API
@@ -844,7 +992,7 @@ app.post('/api/alerts/:id/ack', async (req, res) => {
 // TRIP REPORTS
 // ============================================================
 app.get('/api/trips', async (req, res) => {
-  const date = req.query.date || new Date().toISOString().slice(0, 10);
+  const date = req.query.date || todayStr();
   const start = new Date(date + 'T00:00:00').getTime();
   const end   = new Date(date + 'T23:59:59.999').getTime();
   try { res.json({ date, trips: await allQuery('SELECT * FROM trips WHERE startedAt BETWEEN ? AND ? ORDER BY startedAt ASC', [start, end]) }); }
@@ -852,7 +1000,7 @@ app.get('/api/trips', async (req, res) => {
 });
 
 app.get('/api/reports/daily', async (req, res) => {
-  const date = req.query.date || new Date().toISOString().slice(0, 10);
+  const date = req.query.date || todayStr();
   const start = new Date(date + 'T00:00:00').getTime();
   const end   = new Date(date + 'T23:59:59.999').getTime();
   try {
@@ -878,7 +1026,7 @@ app.get('/api/reports/daily', async (req, res) => {
 });
 
 app.get('/api/reports/daily.csv', async (req, res) => {
-  const date = req.query.date || new Date().toISOString().slice(0, 10);
+  const date = req.query.date || todayStr();
   const start = new Date(date + 'T00:00:00').getTime();
   const end   = new Date(date + 'T23:59:59.999').getTime();
   try {
@@ -1003,7 +1151,32 @@ app.post('/api/login', async (req, res) => {
   if (role === 'driver') {
     const d = await getQuery('SELECT * FROM drivers WHERE id=?', [cleanId(id)]);
     if (!d) return res.status(404).json({ error: 'Driver ID not found' });
-    return res.json({ ok: true, profile: { role: 'driver', ...d, keyId: valid.key.id, key: valid.key.key, sessionId: sess.id, expiresAt: valid.key.expiresAt } });
+
+    // Schedule check
+    const active = await getActiveScheduleForDriver(cleanId(id));
+    if (!active) {
+      return res.status(403).json({ error: 'No active schedule for this driver right now. Contact Admin.' });
+    }
+
+    let att = await getQuery('SELECT * FROM schedule_attendance WHERE scheduleId=? AND date=?', [active.id, todayStr()]);
+    if (!att) {
+      const r = await runQuery(
+        `INSERT INTO schedule_attendance (scheduleId,driverId,busId,date,loginAt,status) VALUES (?,?,?,?,?,?)`,
+        [active.id, d.id, active.busId, todayStr(), Date.now(), 'logged_in']);
+      att = await getQuery('SELECT * FROM schedule_attendance WHERE id=?', [r.id]);
+    } else if (!att.loginAt) {
+      await runQuery('UPDATE schedule_attendance SET loginAt=?, status=? WHERE id=?', [Date.now(), 'logged_in', att.id]);
+      att = await getQuery('SELECT * FROM schedule_attendance WHERE id=?', [att.id]);
+    }
+
+    return res.json({
+      ok: true,
+      profile: {
+        role: 'driver', ...d,
+        keyId: valid.key.id, key: valid.key.key, sessionId: sess.id, expiresAt: valid.key.expiresAt,
+        schedule: active, attendanceId: att.id
+      }
+    });
   }
   if (role === 'student') {
     const s = await getQuery('SELECT * FROM students WHERE id=?', [cleanId(id)]);
@@ -1228,8 +1401,28 @@ io.on('connection', socket => {
 
   if (role === 'driver' && bid) {
     socket.join(`bus-${bid}`);
-    socket.on('trip-start', async () => { await startTrip(bid, uid); });
-    socket.on('trip-stop', async () => { await stopTrip(bid); });
+    socket.on('trip-start', async () => {
+      await startTrip(bid, uid);
+      const active = await getActiveScheduleForDriver(uid);
+      if (active) {
+        const att = await getQuery('SELECT * FROM schedule_attendance WHERE scheduleId=? AND date=?', [active.id, todayStr()]);
+        if (att) {
+          await runQuery('UPDATE schedule_attendance SET tripStartAt=?, status=? WHERE id=?', [Date.now(), 'in_trip', att.id]);
+          io.to('admins').emit('schedule-updated', await getQuery('SELECT * FROM schedule_attendance WHERE id=?', [att.id]));
+        }
+      }
+    });
+    socket.on('trip-stop', async () => {
+      await stopTrip(bid);
+      const active = await getActiveScheduleForDriver(uid);
+      if (active) {
+        const att = await getQuery('SELECT * FROM schedule_attendance WHERE scheduleId=? AND date=?', [active.id, todayStr()]);
+        if (att) {
+          await runQuery('UPDATE schedule_attendance SET tripEndAt=?, status=? WHERE id=?', [Date.now(), 'completed', att.id]);
+          io.to('admins').emit('schedule-updated', await getQuery('SELECT * FROM schedule_attendance WHERE id=?', [att.id]));
+        }
+      }
+    });
 
     socket.on('driver-location', async pkt => {
       const lat = safeFloat(pkt.lat);
@@ -1336,6 +1529,55 @@ io.on('connection', socket => {
     });
   }
 });
+
+// ============================================================
+// SCHEDULE FOLLOW-UP WORKER (every 60s)
+// ============================================================
+setInterval(async () => {
+  try {
+    const today = todayStr();
+    const hm = nowHm();
+    const dayOfWk = dayOfWeek();
+
+    const allScheds = await allQuery('SELECT * FROM driver_schedules');
+    const todaysScheds = allScheds.filter(s =>
+      (s.daysOfWeek && s.daysOfWeek.split(',').map(x => x.trim()).includes(dayOfWk)) || s.date === today
+    );
+
+    for (const sched of todaysScheds) {
+      const startMin = hmToMin(sched.startTime);
+      const endMin = hmToMin(sched.endTime);
+      const nowMin = hmToMin(hm);
+
+      // Grace period check
+      if (nowMin < startMin + SCHEDULE_GRACE_MIN) continue;
+
+      let att = await getQuery('SELECT * FROM schedule_attendance WHERE scheduleId=? AND date=?', [sched.id, today]);
+      if (!att) {
+        const r = await runQuery(
+          `INSERT INTO schedule_attendance (scheduleId,driverId,busId,date,status,followUp,followUpAt)
+           VALUES (?,?,?,?,?,?,?)`,
+          [sched.id, sched.driverId, sched.busId, today, 'missed', 'missed_login', Date.now()]);
+        att = await getQuery('SELECT * FROM schedule_attendance WHERE id=?', [r.id]);
+        await raiseFollowUp('SCHEDULE_MISSED_LOGIN',
+          `Driver ${sched.driverId} hasn't logged in for shift "${sched.label || sched.startTime + '–' + sched.endTime}".`, sched);
+      } else if (!att.loginAt && !att.followUp) {
+        await runQuery('UPDATE schedule_attendance SET status=?, followUp=?, followUpAt=? WHERE id=?',
+          ['missed', 'missed_login', Date.now(), att.id]);
+        await raiseFollowUp('SCHEDULE_MISSED_LOGIN',
+          `Driver ${sched.driverId} missed login for shift "${sched.label || ''}".`, sched);
+      }
+
+      // After shift end: if no trip was started → no_trip follow-up
+      if (nowMin > endMin && att && att.status !== 'completed' && (!att.followUp || att.followUp === 'resolved')) {
+        await runQuery('UPDATE schedule_attendance SET status=?, followUp=?, followUpAt=? WHERE id=?',
+          ['missed', 'no_trip', Date.now(), att.id]);
+        await raiseFollowUp('SCHEDULE_NO_TRIP',
+          `Driver ${sched.driverId} did not run a trip for shift "${sched.label || ''}".`, sched);
+      }
+    }
+  } catch (e) { console.error('Follow-up worker error:', e); }
+}, 60000);
 
 // ============================================================
 // GRACEFUL SHUTDOWN
