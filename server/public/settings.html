@@ -7,13 +7,21 @@
   <link rel="stylesheet" href="css/style.css" />
   <link rel="icon" href="/icon-192.png" type="image/png" />
   <style>
-    body { padding: 20px; }
-    .settings-wrap { max-width: 720px; margin: 0 auto; }
+    body.settings-page {
+      overflow-y: auto !important;
+      height: auto !important;
+      padding: 20px 16px 100px;
+    }
+    .settings-wrap { max-width: 760px; margin: 0 auto; }
     .settings-card {
-      background: #1e293b; border: 1px solid #334155;
-      border-radius: 12px; padding: 22px; margin-bottom: 16px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 22px;
+      margin-bottom: 16px;
     }
     .settings-card h2 { font-size: 1rem; margin-bottom: 14px; }
+
     .section-row {
       display: flex; align-items: center; justify-content: space-between;
       padding: 12px 14px; background: #0f172a; border-radius: 10px;
@@ -21,7 +29,8 @@
     }
     .section-row .label { font-size: 0.92rem; font-weight: 600; }
     .section-row .desc { font-size: 0.72rem; color: #94a3b8; margin-top: 2px; }
-    .switch { position: relative; display: inline-block; width: 46px; height: 26px; }
+
+    .switch { position: relative; display: inline-block; width: 46px; height: 26px; flex-shrink: 0; }
     .switch input { opacity: 0; width: 0; height: 0; }
     .slider {
       position: absolute; cursor: pointer; inset: 0;
@@ -34,8 +43,6 @@
     }
     input:checked + .slider { background: #22c55e; }
     input:checked + .slider:before { transform: translateX(20px); }
-    .actions { display: flex; gap: 10px; margin-top: 16px; }
-    .actions .btn { flex: 1; }
 
     .map-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
     .map-choice {
@@ -46,43 +53,63 @@
     .map-choice.active { border-color: #22c55e; box-shadow: 0 0 0 2px rgba(34,197,94,0.35); }
     .map-choice .name { font-weight: 700; font-size: 0.88rem; }
     .map-choice .desc { font-size: 0.72rem; color: #94a3b8; margin-top: 4px; }
+
+    /* Sticky save bar at bottom */
+    .save-bar {
+      position: fixed; bottom: 0; left: 0; right: 0;
+      background: rgba(15, 23, 42, 0.97);
+      border-top: 1px solid #334155;
+      padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+      display: flex; gap: 10px; justify-content: center;
+      z-index: 1000;
+      backdrop-filter: blur(6px);
+    }
+    .save-bar .btn { min-width: 120px; }
+
+    /* Custom scrollbar for settings page */
+    ::-webkit-scrollbar { width: 10px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #475569; border-radius: 5px; }
+    ::-webkit-scrollbar-thumb:hover { background: #64748b; }
+
+    @media (max-width: 520px) {
+      .map-choices { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
-<body>
+<body class="settings-page">
   <div class="settings-wrap">
     <div class="topbar" style="margin-bottom:16px;border-radius:12px">
       <div style="display:flex;align-items:center;gap:10px;">
         <img src="/icon-192.png" alt="Logo" style="width:28px;height:28px;border-radius:50%;object-fit:cover;" />
         <h1>⚙️ Admin Settings</h1>
       </div>
-      <a href="/admin.html" class="btn ghost" style="text-decoration:none;padding:6px 12px;font-size:0.8rem">← Back to Admin</a>
+      <a href="/admin.html" class="btn ghost"
+         style="text-decoration:none;padding:6px 12px;font-size:0.8rem">← Back to Admin</a>
     </div>
 
-    <!-- Map Provider -->
     <div class="settings-card">
       <h2>🗺️ Map Provider</h2>
       <p style="font-size:0.78rem;color:#94a3b8;margin-bottom:14px;">
-        Choose which map tiles the app loads. If a provider fails to load, it will automatically fall back to OpenStreetMap.
-        The selection applies to all portals (Driver, Student, Admin, Dashboard) in this browser.
+        Choose which map tiles the app loads. If a provider fails to load, it will automatically
+        fall back to OpenStreetMap. The selection applies to all portals (Driver, Student, Admin,
+        Dashboard) in this browser.
       </p>
       <div class="map-choices" id="map-choices"></div>
-      <p id="map-save-msg" style="font-size:0.78rem;color:#22c55e;margin-top:10px;min-height:18px;"></p>
     </div>
 
-    <!-- Show/Hide Sections -->
     <div class="settings-card">
       <h2>Show / Hide Admin Sections</h2>
       <p style="font-size:0.78rem;color:#94a3b8;margin-bottom:14px;">
-        Toggle which sections appear in the left panel of the Admin page. Saved per browser.
+        Toggle which sections appear in the left panel of the Admin page.
       </p>
       <div id="section-toggles"></div>
-      <div class="actions">
-        <button class="btn ghost" onclick="showAll()">Show All</button>
-        <button class="btn ghost" onclick="hideAll()">Hide All</button>
-        <button class="btn" onclick="saveSettings()">💾 Save</button>
-      </div>
-      <p id="save-msg" style="font-size:0.78rem;color:#22c55e;margin-top:10px;min-height:18px;"></p>
     </div>
+  </div>
+
+  <div class="save-bar">
+    <button class="btn ghost" onclick="resetDefaults()">↺ Reset</button>
+    <button class="btn" onclick="saveAllSettings()">💾 Save Settings</button>
   </div>
 
   <script src="js/auth.js"></script>
@@ -105,13 +132,42 @@
       { key: 'live',          label: '📡 Live Vehicles',    desc: 'Currently broadcasting buses' }
     ];
 
-    let current = {};
-    try { current = JSON.parse(localStorage.getItem('admin_sections') || '{}'); } catch {}
+    const MAP_DESCS = {
+      osm: 'Standard OSM tiles (default, most reliable)',
+      osm_de: 'German mirror of OSM',
+      carto_dark: 'Dark theme tiles — good for night driving',
+      carto_light: 'Light theme tiles',
+      carto_voyager: 'Clean modern style',
+      wikimedia: 'Wikimedia-hosted tiles'
+    };
+
+    let stagedSections = {};
+    let stagedMapProvider = null;
+
+    (function loadCurrent() {
+      try { stagedSections = JSON.parse(localStorage.getItem('admin_sections') || '{}'); } catch { stagedSections = {}; }
+      stagedMapProvider = getMapProvider();
+    })();
+
+    function renderMapChoices() {
+      const el = document.getElementById('map-choices');
+      el.innerHTML = Object.keys(MAP_PROVIDERS).map(key => `
+        <div class="map-choice ${key === stagedMapProvider ? 'active' : ''}"
+             onclick="chooseMap('${key}')">
+          <div class="name">${MAP_PROVIDERS[key].name}</div>
+          <div class="desc">${MAP_DESCS[key] || MAP_PROVIDERS[key].attribution}</div>
+        </div>`).join('');
+    }
+
+    window.chooseMap = (key) => {
+      stagedMapProvider = key;
+      renderMapChoices();
+    };
 
     function renderToggles() {
       const el = document.getElementById('section-toggles');
       el.innerHTML = SECTIONS.map(s => {
-        const checked = current[s.key] !== false;
+        const checked = stagedSections[s.key] !== false;
         return `
           <div class="section-row">
             <div>
@@ -126,54 +182,39 @@
       }).join('');
     }
 
-    function showAll() {
-      document.querySelectorAll('#section-toggles input[type=checkbox]').forEach(i => i.checked = true);
-    }
-    function hideAll() {
-      document.querySelectorAll('#section-toggles input[type=checkbox]').forEach(i => i.checked = false);
-    }
-
-    function saveSettings() {
+    window.saveAllSettings = () => {
       const cfg = {};
       document.querySelectorAll('#section-toggles input[type=checkbox]').forEach(i => {
         cfg[i.dataset.key] = i.checked;
       });
       localStorage.setItem('admin_sections', JSON.stringify(cfg));
-      const msg = document.getElementById('save-msg');
-      msg.textContent = '✅ Saved! Reload Admin to apply.';
-      setTimeout(() => msg.textContent = '', 2500);
-    }
+      if (stagedMapProvider) setMapProvider(stagedMapProvider);
 
-    // ---------- Map Provider chooser ----------
-    const MAP_DESCS = {
-      osm:           'Standard OSM tiles (default, most reliable)',
-      osm_de:        'German mirror of OSM',
-      carto_dark:    'Dark theme tiles — good for night driving',
-      carto_light:   'Light theme tiles',
-      carto_voyager: 'Clean modern style',
-      wikimedia:     'Wikimedia-hosted tiles'
+      const t = document.createElement('div');
+      t.textContent = '✅ Settings saved!';
+      t.style.cssText = `
+        position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+        background: #14532d; color: #fff; padding: 10px 20px; border-radius: 10px;
+        font-size: 0.85rem; font-weight: 700; z-index: 2000;
+        border: 1px solid #22c55e; box-shadow: 0 6px 20px rgba(0,0,0,0.4);
+      `;
+      document.body.appendChild(t);
+      setTimeout(() => t.remove(), 2500);
     };
 
-    function renderMapChoices() {
-      const el = document.getElementById('map-choices');
-      const active = getMapProvider();
-      el.innerHTML = Object.keys(MAP_PROVIDERS).map(key => `
-        <div class="map-choice ${key === active ? 'active' : ''}" data-key="${key}" onclick="chooseMap('${key}')">
-          <div class="name">${MAP_PROVIDERS[key].name}</div>
-          <div class="desc">${MAP_DESCS[key] || MAP_PROVIDERS[key].attribution}</div>
-        </div>`).join('');
-    }
-
-    window.chooseMap = (key) => {
-      setMapProvider(key);
+    window.resetDefaults = () => {
+      if (!confirm('Reset all settings to defaults (all sections shown, map = OpenStreetMap)?')) return;
+      localStorage.removeItem('admin_sections');
+      localStorage.removeItem('map_provider');
+      stagedSections = {};
+      stagedMapProvider = 'osm';
       renderMapChoices();
-      const msg = document.getElementById('map-save-msg');
-      msg.textContent = `✅ Map set to ${MAP_PROVIDERS[key].name}`;
-      setTimeout(() => msg.textContent = '', 2500);
+      renderToggles();
+      setMapProvider('osm');
     };
 
-    renderToggles();
     renderMapChoices();
+    renderToggles();
   </script>
 </body>
 </html>
