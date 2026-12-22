@@ -21,8 +21,6 @@
     }
     .section-row .label { font-size: 0.92rem; font-weight: 600; }
     .section-row .desc { font-size: 0.72rem; color: #94a3b8; margin-top: 2px; }
-
-    /* Toggle switch */
     .switch { position: relative; display: inline-block; width: 46px; height: 26px; }
     .switch input { opacity: 0; width: 0; height: 0; }
     .slider {
@@ -36,9 +34,18 @@
     }
     input:checked + .slider { background: #22c55e; }
     input:checked + .slider:before { transform: translateX(20px); }
-
     .actions { display: flex; gap: 10px; margin-top: 16px; }
     .actions .btn { flex: 1; }
+
+    .map-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+    .map-choice {
+      padding: 12px; background: #0f172a; border: 1px solid #334155;
+      border-radius: 10px; cursor: pointer; transition: all 0.15s;
+    }
+    .map-choice:hover { border-color: #3b82f6; }
+    .map-choice.active { border-color: #22c55e; box-shadow: 0 0 0 2px rgba(34,197,94,0.35); }
+    .map-choice .name { font-weight: 700; font-size: 0.88rem; }
+    .map-choice .desc { font-size: 0.72rem; color: #94a3b8; margin-top: 4px; }
   </style>
 </head>
 <body>
@@ -51,14 +58,24 @@
       <a href="/admin.html" class="btn ghost" style="text-decoration:none;padding:6px 12px;font-size:0.8rem">← Back to Admin</a>
     </div>
 
+    <!-- Map Provider -->
+    <div class="settings-card">
+      <h2>🗺️ Map Provider</h2>
+      <p style="font-size:0.78rem;color:#94a3b8;margin-bottom:14px;">
+        Choose which map tiles the app loads. If a provider fails to load, it will automatically fall back to OpenStreetMap.
+        The selection applies to all portals (Driver, Student, Admin, Dashboard) in this browser.
+      </p>
+      <div class="map-choices" id="map-choices"></div>
+      <p id="map-save-msg" style="font-size:0.78rem;color:#22c55e;margin-top:10px;min-height:18px;"></p>
+    </div>
+
+    <!-- Show/Hide Sections -->
     <div class="settings-card">
       <h2>Show / Hide Admin Sections</h2>
       <p style="font-size:0.78rem;color:#94a3b8;margin-bottom:14px;">
         Toggle which sections appear in the left panel of the Admin page. Saved per browser.
       </p>
-
       <div id="section-toggles"></div>
-
       <div class="actions">
         <button class="btn ghost" onclick="showAll()">Show All</button>
         <button class="btn ghost" onclick="hideAll()">Hide All</button>
@@ -69,6 +86,7 @@
   </div>
 
   <script src="js/auth.js"></script>
+  <script src="js/map-layer.js"></script>
   <script>
     const SECTIONS = [
       { key: 'drivers',       label: '🚐 Drivers',          desc: 'Driver list + Add/Edit/Delete' },
@@ -79,7 +97,7 @@
       { key: 'pending-stops', label: '📥 Pending Stops',    desc: 'Stops proposed by drivers awaiting approval' },
       { key: 'telegram',      label: '📱 Parent Telegram',  desc: 'Linked Telegram parents' },
       { key: 'whatsapp',      label: '📱 Parent WhatsApp',  desc: 'Linked WhatsApp parents' },
-      { key: 'keys',          label: '🔑 Activation Keys',  desc: 'Key generator link' },
+      { key: 'schedules',     label: '🕒 Driver Schedules', desc: 'Shift schedules + attendance + follow-up' },
       { key: 'stops',         label: '🚏 Stops',            desc: 'Approved stops per bus + drag reorder' },
       { key: 'history',       label: '🕒 Trip History',     desc: 'Replay last trip from saved locations' },
       { key: 'reports',       label: '📈 Daily Reports',    desc: 'Daily trip summary + CSV download' },
@@ -126,7 +144,36 @@
       setTimeout(() => msg.textContent = '', 2500);
     }
 
+    // ---------- Map Provider chooser ----------
+    const MAP_DESCS = {
+      osm:           'Standard OSM tiles (default, most reliable)',
+      osm_de:        'German mirror of OSM',
+      carto_dark:    'Dark theme tiles — good for night driving',
+      carto_light:   'Light theme tiles',
+      carto_voyager: 'Clean modern style',
+      wikimedia:     'Wikimedia-hosted tiles'
+    };
+
+    function renderMapChoices() {
+      const el = document.getElementById('map-choices');
+      const active = getMapProvider();
+      el.innerHTML = Object.keys(MAP_PROVIDERS).map(key => `
+        <div class="map-choice ${key === active ? 'active' : ''}" data-key="${key}" onclick="chooseMap('${key}')">
+          <div class="name">${MAP_PROVIDERS[key].name}</div>
+          <div class="desc">${MAP_DESCS[key] || MAP_PROVIDERS[key].attribution}</div>
+        </div>`).join('');
+    }
+
+    window.chooseMap = (key) => {
+      setMapProvider(key);
+      renderMapChoices();
+      const msg = document.getElementById('map-save-msg');
+      msg.textContent = `✅ Map set to ${MAP_PROVIDERS[key].name}`;
+      setTimeout(() => msg.textContent = '', 2500);
+    };
+
     renderToggles();
+    renderMapChoices();
   </script>
 </body>
 </html>

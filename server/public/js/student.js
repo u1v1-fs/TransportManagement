@@ -10,9 +10,12 @@ document.getElementById('student-id').textContent = STUDENT_ID;
 document.getElementById('bus-id').textContent     = BUS_ID;
 
 const map = L.map('map').setView([17.2778, 78.4962], 14);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  attribution: '© OpenStreetMap contributors'
-}).addTo(map);
+attachMapLayer(map);
+let currentTileLayer = attachMapLayer(map);
+window.addEventListener('map-provider-changed', () => {
+  if (currentTileLayer) map.removeLayer(currentTileLayer);
+  currentTileLayer = attachMapLayer(map);
+});
 
 setTimeout(() => map.invalidateSize(), 300);
 window.addEventListener('resize', () => map.invalidateSize());
