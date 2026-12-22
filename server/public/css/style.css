@@ -1,38 +1,105 @@
-﻿:root{
-  --bg:#0f172a;
-  --card:#1e293b;
-  --text:#e2e8f0;
-  --muted:#94a3b8;
-  --accent:#3b82f6;
-  --green:#22c55e;
-  --red:#ef4444;
+﻿/* ============================================================
+   School Transport System — Global Styles
+   ============================================================ */
+
+:root {
+  --bg: #0f172a;
+  --card: #1e293b;
+  --text: #e2e8f0;
+  --muted: #94a3b8;
+  --accent: #3b82f6;
+  --green: #22c55e;
+  --red: #ef4444;
+  --amber: #f59e0b;
 }
-*{box-sizing:border-box;margin:0;padding:0}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
 html, body {
   height: 100%;
-  overflow: hidden;
-}
-body {
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   background: var(--bg);
   color: var(--text);
-  min-height: 100vh;
-  min-height: 100dvh; /* dynamic viewport for mobile */
 }
 
-/* LANDING */
-.landing{display:flex;align-items:center;justify-content:center;padding:20px;min-height:100vh;min-height:100dvh;overflow-y:auto}
-.landing-card{background:var(--card);padding:40px;border-radius:16px;max-width:560px;width:100%;text-align:center}
-.landing h1{margin-bottom:12px}
-.portal-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:24px 0}
-.portal-btn{display:block;padding:20px;border-radius:10px;text-decoration:none;color:#fff;font-weight:600;transition:transform .15s;border:none;cursor:pointer;font-size:1rem}
-.portal-btn:hover{transform:translateY(-2px)}
-.dashboard{background:#6366f1}
-.admin{background:#0ea5e9}
-.driver{background:#22c55e}
-.student{background:#f59e0b}
+/* Portals (map pages) don't scroll — the map fills the viewport */
+body.app-body {
+  overflow: hidden;
+}
 
-/* APP LAYOUT */
+/* Login / landing page scrolls if content overflows */
+body.landing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 20px 16px 80px;
+  overflow-y: auto;
+  background:
+    radial-gradient(circle at 20% 20%, rgba(59,130,246,0.14), transparent 45%),
+    radial-gradient(circle at 80% 80%, rgba(34,197,94,0.10), transparent 45%),
+    var(--bg);
+}
+
+/* Settings page scrolls */
+body.settings-page {
+  height: auto !important;
+  min-height: 100vh;
+  overflow-y: auto !important;
+  overflow-x: hidden;
+  padding: 20px 16px 90px;
+}
+
+/* ============================================================
+   LANDING / LOGIN
+   ============================================================ */
+.landing-card {
+  background: rgba(30, 41, 59, 0.95);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 20px;
+  padding: 34px 28px 28px;
+  max-width: 480px;
+  width: 100%;
+  text-align: center;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+.landing h1 {
+  font-size: 1.55rem;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+.landing p {
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin-bottom: 18px;
+}
+
+.portal-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 22px 0;
+}
+.portal-btn {
+  padding: 18px 12px;
+  border-radius: 12px;
+  border: none;
+  cursor: pointer;
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.95rem;
+  transition: transform 0.15s, box-shadow 0.2s;
+}
+.portal-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0,0,0,0.35); }
+.portal-btn.dashboard { background: linear-gradient(135deg, #6366f1, #4f46e5); }
+.portal-btn.admin     { background: linear-gradient(135deg, #0ea5e9, #0284c7); }
+.portal-btn.driver    { background: linear-gradient(135deg, #22c55e, #16a34a); }
+.portal-btn.student   { background: linear-gradient(135deg, #f59e0b, #d97706); }
+
+/* ============================================================
+   APP SHELL (Driver / Student / Admin / Dashboard)
+   ============================================================ */
 .app {
   display: flex;
   flex-direction: column;
@@ -40,6 +107,7 @@ body {
   height: 100dvh;
   overflow: hidden;
 }
+
 .topbar {
   display: flex;
   align-items: center;
@@ -48,13 +116,44 @@ body {
   background: var(--card);
   border-bottom: 1px solid #334155;
   flex-shrink: 0;
+  gap: 10px;
 }
-.topbar h1{font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.badge{display:inline-flex;align-items:center;gap:6px;font-size:.72rem;padding:4px 10px;border-radius:999px;background:#334155;flex-shrink:0}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--red)}
-.dot.online{background:var(--green);animation:pulse 1.6s infinite}
-@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+.topbar h1 {
+  font-size: 1rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #334155;
+  color: var(--text);
+  flex-shrink: 0;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--red);
+}
+.dot.online {
+  background: var(--green);
+  animation: pulse 1.6s infinite;
+}
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+/* ============================================================
+   MAIN LAYOUT: sidebar + map
+   ============================================================ */
 .layout {
   display: grid;
   grid-template-columns: 340px 1fr;
@@ -67,11 +166,33 @@ body {
   background: var(--card);
   padding: 14px;
   overflow-y: auto;
+  overflow-x: hidden;
   border-right: 1px solid #334155;
   min-height: 0;
-  max-height: 100%;
+  height: 100%;
+  scrollbar-width: thin;
+  scrollbar-color: #475569 #1e293b;
 }
-.sidebar h2{font-size:.85rem;text-transform:uppercase;color:var(--muted);margin-bottom:10px;letter-spacing:.5px}
+.sidebar::-webkit-scrollbar { width: 8px; }
+.sidebar::-webkit-scrollbar-track { background: #1e293b; }
+.sidebar::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+.sidebar::-webkit-scrollbar-thumb:hover { background: #64748b; }
+
+.sidebar h2 {
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 10px;
+  letter-spacing: 0.5px;
+}
+
+/* Sidebar collapsed state (Admin) */
+.layout.collapsed { grid-template-columns: 0 1fr; }
+.layout.collapsed .sidebar {
+  padding: 0;
+  border-right: none;
+  overflow: hidden;
+}
 
 .map-wrap {
   position: relative;
@@ -88,25 +209,76 @@ body {
   background: #1a2332;
 }
 
-/* LIST ITEMS */
-.list-item{padding:10px 12px;border-radius:8px;background:#0f172a;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;font-size:.88rem;gap:8px}
-.list-item .name{font-weight:600}
-.list-item .meta{color:var(--muted);font-size:.72rem}
-.stat-box{background:#0f172a;padding:12px;border-radius:8px;margin-bottom:10px}
-.stat-box .value{font-size:1.5rem;font-weight:700}
-.stat-box .label{color:var(--muted);font-size:.75rem}
-.btn{padding:10px 14px;border:none;border-radius:8px;background:var(--accent);color:#fff;cursor:pointer;font-weight:600;font-size:.88rem;transition:opacity .15s}
-.btn:hover{opacity:.85}
-.btn.danger{background:var(--red)}
-.btn.success{background:var(--green)}
-.btn.ghost{background:transparent;border:1px solid #475569}
-.btn:disabled{opacity:.4;cursor:not-allowed}
-.bus-icon{font-size:26px;text-align:center;filter:drop-shadow(0 0 4px rgba(0,0,0,.5))}
-.status-banner{padding:16px;text-align:center;border-radius:12px;margin-bottom:14px;font-weight:600;font-size:.9rem}
-.status-banner.off{background:#7f1d1d}
-.status-banner.on{background:#14532d}
+/* ============================================================
+   LIST ITEMS + STAT BOXES
+   ============================================================ */
+.list-item {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #0f172a;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.88rem;
+  gap: 8px;
+}
+.list-item .name { font-weight: 600; }
+.list-item .meta { color: var(--muted); font-size: 0.72rem; }
 
-/* Leaflet mobile fix */
+.stat-box {
+  background: #0f172a;
+  padding: 12px;
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+.stat-box .value { font-size: 1.5rem; font-weight: 700; }
+.stat-box .label { color: var(--muted); font-size: 0.75rem; }
+
+/* ============================================================
+   BUTTONS
+   ============================================================ */
+.btn {
+  padding: 10px 14px;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.88rem;
+  transition: opacity 0.15s, transform 0.12s;
+}
+.btn:hover { opacity: 0.88; }
+.btn:active { transform: scale(0.98); }
+.btn.danger { background: var(--red); }
+.btn.success { background: var(--green); }
+.btn.ghost { background: transparent; border: 1px solid #475569; color: var(--text); }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* ============================================================
+   MAP ICON + STATUS BANNER
+   ============================================================ */
+.bus-icon {
+  font-size: 26px;
+  text-align: center;
+  filter: drop-shadow(0 0 4px rgba(0, 0, 0, 0.5));
+}
+
+.status-banner {
+  padding: 16px;
+  text-align: center;
+  border-radius: 12px;
+  margin-bottom: 14px;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.status-banner.off { background: #7f1d1d; }
+.status-banner.on  { background: #14532d; }
+
+/* ============================================================
+   LEAFLET MOBILE FIXES
+   ============================================================ */
 .leaflet-container {
   width: 100%;
   height: 100%;
@@ -117,37 +289,206 @@ body {
   z-index: 400;
 }
 
-/* MOBILE LAYOUT (stacked map below sidebar) */
+/* ============================================================
+   ADMIN SECTION STYLES
+   ============================================================ */
+.admin-section {
+  margin-bottom: 14px;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: rgba(15, 23, 42, 0.4);
+}
+.admin-section h3 {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  color: var(--muted);
+  letter-spacing: 0.6px;
+  margin: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+}
+.admin-section h3 .sec-title { display: flex; align-items: center; gap: 6px; }
+.admin-section h3 .sec-actions { display: flex; align-items: center; gap: 6px; }
+
+.section-body { margin-top: 8px; }
+.section-body.hidden { display: none; }
+
+.collapse-toggle {
+  background: #334155;
+  color: #e2e8f0;
+  border: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  line-height: 1;
+}
+.collapse-toggle:hover { background: #475569; }
+
+.add-btn {
+  font-size: 0.72rem;
+  padding: 3px 8px;
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.add-btn:hover { opacity: 0.85; }
+
+.item-actions { display: flex; gap: 6px; }
+
+.del-btn, .edit-btn {
+  background: transparent;
+  border: 1px solid #475569;
+  border-radius: 6px;
+  cursor: pointer;
+  padding: 3px 8px;
+  font-size: 0.75rem;
+}
+.del-btn { color: var(--red); }
+.del-btn:hover { background: #7f1d1d; color: #fff; }
+.edit-btn { color: #38bdf8; }
+.edit-btn:hover { background: #0c4a6e; color: #fff; }
+
+.select-box {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 7px;
+  border-radius: 6px;
+  background: #0f172a;
+  color: var(--text);
+  border: 1px solid #475569;
+  font-size: 0.82rem;
+}
+
+/* ============================================================
+   MODAL
+   ============================================================ */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+  padding: 16px;
+}
+.modal-backdrop.open { display: flex; }
+
+.modal {
+  background: var(--card);
+  border: 1px solid #334155;
+  border-radius: 12px;
+  padding: 22px;
+  width: 380px;
+  max-width: 92vw;
+  max-height: 92vh;
+  overflow-y: auto;
+}
+.modal h2 { font-size: 1rem; margin-bottom: 14px; }
+.modal label {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin-bottom: 4px;
+  margin-top: 10px;
+}
+.modal input[type="text"],
+.modal input[type="date"],
+.modal input[type="time"],
+.modal select {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #475569;
+  background: #0f172a;
+  color: var(--text);
+  font-size: 0.85rem;
+}
+.modal .checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 0.85rem;
+}
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+/* ============================================================
+   ANIMATIONS
+   ============================================================ */
+@keyframes flashBanner {
+  from { background: #7f1d1d; }
+  to   { background: #dc2626; }
+}
+@keyframes flashAmber {
+  from { background: #78350f; }
+  to   { background: #d97706; }
+}
+@keyframes fadeSlideUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ============================================================
+   MOBILE RESPONSIVE (max-width: 768px)
+   ============================================================ */
 @media (max-width: 768px) {
   .layout {
     grid-template-columns: 1fr;
     grid-template-rows: auto 1fr;
-    overflow: hidden;
   }
-.sidebar {
-  background: var(--card);
-  padding: 14px;
-  overflow-y: auto;
-  border-right: 1px solid #334155;
-  min-height: 0;
-}
+  .sidebar {
+    border-right: none;
+    border-bottom: 1px solid #334155;
+    max-height: 42vh;
+    padding: 10px;
+  }
   .sidebar h2 { font-size: 0.75rem; margin-bottom: 6px; }
   .list-item { padding: 8px 10px; font-size: 0.82rem; margin-bottom: 6px; }
-  .stat-box { padding: 9px; margin-bottom: 8px; display: inline-block; margin-right: 6px; }
+  .stat-box { padding: 9px; margin-bottom: 8px; }
   .stat-box .value { font-size: 1.1rem; }
   .stat-box .label { font-size: 0.68rem; }
   .status-banner { padding: 10px; font-size: 0.82rem; margin-bottom: 8px; }
-  .map-wrap {
-    min-height: 55vh;
-    height: 100%;
-  }
+  .map-wrap { min-height: 55vh; height: 100%; }
   .topbar h1 { font-size: 0.95rem; }
   .badge { font-size: 0.68rem; padding: 3px 8px; }
   .btn { padding: 8px 12px; font-size: 0.82rem; }
+  .admin-section { padding: 6px 8px; }
   .admin-section h3 { font-size: 0.72rem; }
+  .modal { padding: 18px; width: 95vw; }
 }
 
 @media (max-width: 420px) {
   .sidebar { max-height: 38vh; }
   .map-wrap { min-height: 60vh; }
+  .portal-grid { gap: 8px; }
+  .portal-btn { padding: 14px 10px; font-size: 0.88rem; }
 }
+
+/* ============================================================
+   UTILITY
+   ============================================================ */
+.hidden { display: none !important; }
+.text-muted { color: var(--muted); }
+.text-small { font-size: 0.8rem; }
+.center { text-align: center; }
+.full-width { width: 100%; }
