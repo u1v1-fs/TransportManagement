@@ -3,12 +3,11 @@ addLogoutButton();
 
 const map = L.map('map').setView([17.2778, 78.4962], 13);
 attachMapLayer(map);
-let currentTileLayer = attachMapLayer(map);
+let currentTileLayer = map._layers[Object.keys(map._layers)[0]];
 window.addEventListener('map-provider-changed', () => {
   if (currentTileLayer) map.removeLayer(currentTileLayer);
   currentTileLayer = attachMapLayer(map);
 });
-
 
 setTimeout(() => map.invalidateSize(), 300);
 window.addEventListener('resize', () => map.invalidateSize());
@@ -867,6 +866,46 @@ async function loadParentTelegram() {
     `).join('');
   } catch (e) { console.warn('TG links skipped:', e.message); }
 }
+
+window.addTelegramParent = () => {
+  openModal(`
+    <h2>Link Parent Telegram</h2>
+    <label>Student ID</label>
+    <input type="text" id="tg-student" placeholder="STU-001" />
+    <label>Telegram Chat ID</label>
+    <input type="text" id="tg-chat" placeholder="123456789" />
+    <p style="font-size:0.7rem;color:#94a3b8;margin-top:4px;">
+      Numeric ID. Parents can get their Chat ID by messaging
+      <strong>@userinfobot</strong> on Telegram, or simply send
+      <code>/start STU-001</code> to your school bot to auto-link.
+    </p>
+    <label>Parent Name</label>
+    <input type="text" id="tg-name" placeholder="Parent name" />
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitTelegramParent()">Link</button>
+    </div>`);
+};
+
+window.submitTelegramParent = async () => {
+  const studentId = document.getElementById('tg-student').value.trim();
+  const chatId = document.getElementById('tg-chat').value.trim();
+  const parentName = document.getElementById('tg-name').value.trim();
+  if (!studentId || !chatId) return toast('Student ID and chat ID required', 'error');
+  try {
+    const r = await fetch('/api/parent-telegram', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ studentId, chatId, parentName })
+    });
+    if (!r.ok) {
+      const err = await r.json();
+      throw new Error(err.error || 'Link failed');
+    }
+    closeModal();
+    await loadParentTelegram();
+    toast(`Telegram parent linked: ${chatId}`, 'success');
+  } catch (e) { toast('Error: ' + e.message, 'error'); }
+};
 
 window.removeTelegramLink = async (id) => {
   if (!confirm('Remove this parent Telegram link?')) return;

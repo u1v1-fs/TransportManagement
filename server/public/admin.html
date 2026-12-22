@@ -65,12 +65,14 @@
     }
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65);
-      display: none; align-items: center; justify-content: center; z-index: 9999;
+      display: none; align-items: center; justify-content: center;
+      z-index: 9999; padding: 16px;
     }
     .modal-backdrop.open { display: flex; }
     .modal {
       background: #1e293b; border: 1px solid #334155; border-radius: 12px;
-      padding: 22px; width: 360px; max-width: 90vw;
+      padding: 22px; width: 380px; max-width: 92vw;
+      max-height: 92vh; overflow-y: auto;
     }
     .modal h2 { font-size: 1rem; margin-bottom: 14px; }
     .modal label { display: block; font-size: 0.75rem; color: #94a3b8; margin-bottom: 4px; margin-top: 10px; }
@@ -213,6 +215,7 @@
           <h3 onclick="toggleSection('telegram', event)">
             <span class="sec-title">📱 Parent Telegram</span>
             <span class="sec-actions">
+              <button class="add-btn" onclick="event.stopPropagation(); addTelegramParent()">+ Link</button>
               <button class="collapse-toggle" data-toggle="telegram">–</button>
             </span>
           </h3>

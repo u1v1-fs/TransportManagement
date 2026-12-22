@@ -83,7 +83,6 @@ function nowHm(d = new Date()) {
   return `${h}:${m}`;
 }
 function dayOfWeek(d = new Date()) { return String(d.getDay()); }
-
 function hmToMin(hm) {
   const [h, m] = String(hm || '0:0').split(':');
   return Number(h) * 60 + Number(m);
@@ -279,7 +278,7 @@ let vapidPublicKey = '';
 })();
 
 // ============================================================
-// TELEGRAM
+// TELEGRAM BOT
 // ============================================================
 let telegramBot = null;
 if (TELEGRAM_BOT_TOKEN) {
@@ -388,7 +387,7 @@ async function notifyParentsWhatsAppSOS(alert) {
 }
 
 // ============================================================
-// ACTIVATION KEYS — helpers
+// ACTIVATION KEYS
 // ============================================================
 function generateKeyString(module) {
   const prefix = MODULE_PREFIX[module] || 'KEY';
@@ -545,6 +544,19 @@ async function raiseSystemAlert(busId, driverId, driverName, type, message, lat,
   return alert;
 }
 
+async function raiseFollowUp(type, message, sched) {
+  const ts = Date.now();
+  const r = await runQuery(
+    `INSERT INTO system_alerts (busId,driverId,driverName,type,message,lat,lng,speed,ts,acknowledged)
+     VALUES (?,?,?,?,?,?,?,?,?,0)`,
+    [sched?.busId || 'SCHED', sched?.driverId || 'scheduler', sched?.driverName || 'Scheduler',
+     type, message, 0, 0, 0, ts]);
+  const alert = await getQuery('SELECT * FROM system_alerts WHERE id=?', [r.id]);
+  io.to('admins').emit('system-alert', alert);
+  io.to('dashboard').emit('system-alert', alert);
+  return alert;
+}
+
 async function checkSpeeding(busId, driverId, lat, lng, speedKmh) {
   if (speedKmh > SPEEDING_THRESHOLD_KMH) {
     const count = (speedStreaks.get(busId) || 0) + 1;
@@ -594,20 +606,6 @@ async function stopTrip(busId) {
     [endedAt, trip.distanceM, avgSpeed, trip.maxSpeed, trip.points, trip.tripId]);
   activeTrips.delete(busId);
   return { tripId: trip.tripId, busId, endedAt };
-}
-
-async function raiseFollowUp(type, message, sched) {
-  const ts = Date.now();
-  const r = await runQuery(
-    `INSERT INTO system_alerts (busId,driverId,driverName,type,message,lat,lng,speed,ts,acknowledged)
-     VALUES (?,?,?,?,?,?,?,?,?,0)`,
-    [sched?.busId || 'SCHED', sched?.driverId || 'scheduler', sched?.driverName || 'Scheduler',
-     type, message, 0, 0, 0, ts]);
-  const alert = await getQuery('SELECT * FROM system_alerts WHERE id=?', [r.id]);
-  io.to('admins').emit('system-alert', alert);
-  io.to('dashboard').emit('system-alert', alert);
-  console.log(`📌 Follow-up ${type}: ${message}`);
-  return alert;
 }
 
 // ============================================================
@@ -1348,17 +1346,43 @@ app.get('/api/history/:busId', async (req, res) => {
 });
 
 // ============================================================
-// PARENT TELEGRAM + WHATSAPP
+// PARENT TELEGRAM
 // ============================================================
 app.get('/api/parent-telegram', async (_req, res) => {
   try { res.json(await allQuery('SELECT * FROM parent_telegram ORDER BY linkedAt DESC')); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
+
+app.post('/api/parent-telegram', async (req, res) => {
+  try {
+    const { studentId, chatId, parentName } = req.body;
+    if (!studentId || !chatId) return res.status(400).json({ error: 'studentId and chatId required' });
+    const cleanedChat = String(chatId).trim();
+    if (!/^-?\d+$/.test(cleanedChat)) {
+      return res.status(400).json({ error: 'chatId must be numeric (e.g. 123456789 or -1001234567890)' });
+    }
+    const student = await getQuery('SELECT * FROM students WHERE id=?', [cleanId(studentId)]);
+    if (!student) return res.status(404).json({ error: 'Student ID not found' });
+
+    await runQuery(
+      `INSERT INTO parent_telegram (studentId, chatId, parentName, linkedAt)
+       VALUES (?,?,?,?)
+       ON CONFLICT(chatId) DO UPDATE SET studentId=excluded.studentId, parentName=excluded.parentName, linkedAt=excluded.linkedAt`,
+      [cleanId(studentId), cleanedChat, String(parentName || 'Parent').slice(0, 80), Date.now()]
+    );
+    const row = await getQuery('SELECT * FROM parent_telegram WHERE chatId=?', [cleanedChat]);
+    res.json({ ok: true, link: row });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.delete('/api/parent-telegram/:id', async (req, res) => {
   try { await runQuery('DELETE FROM parent_telegram WHERE id=?', [req.params.id]); res.json({ ok: true }); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ============================================================
+// PARENT WHATSAPP
+// ============================================================
 app.get('/api/parent-whatsapp', async (_req, res) => {
   try { res.json(await allQuery('SELECT * FROM parent_whatsapp ORDER BY linkedAt DESC')); }
   catch (e) { res.status(500).json({ error: e.message }); }
@@ -1531,7 +1555,7 @@ io.on('connection', socket => {
 });
 
 // ============================================================
-// SCHEDULE FOLLOW-UP WORKER (every 60s)
+// SCHEDULE FOLLOW-UP WORKER
 // ============================================================
 setInterval(async () => {
   try {
@@ -1549,7 +1573,6 @@ setInterval(async () => {
       const endMin = hmToMin(sched.endTime);
       const nowMin = hmToMin(hm);
 
-      // Grace period check
       if (nowMin < startMin + SCHEDULE_GRACE_MIN) continue;
 
       let att = await getQuery('SELECT * FROM schedule_attendance WHERE scheduleId=? AND date=?', [sched.id, today]);
@@ -1568,7 +1591,6 @@ setInterval(async () => {
           `Driver ${sched.driverId} missed login for shift "${sched.label || ''}".`, sched);
       }
 
-      // After shift end: if no trip was started → no_trip follow-up
       if (nowMin > endMin && att && att.status !== 'completed' && (!att.followUp || att.followUp === 'resolved')) {
         await runQuery('UPDATE schedule_attendance SET status=?, followUp=?, followUpAt=? WHERE id=?',
           ['missed', 'no_trip', Date.now(), att.id]);
