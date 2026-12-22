@@ -23,32 +23,22 @@ html, body {
 }
 
 /* Portals (map pages) don't scroll — the map fills the viewport */
-body.app-body {
-  overflow: hidden;
+html, body {
+  min-height: 100%;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
 }
-
-/* Landing / login scrolls if content overflows */
-body.landing {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 100vh;
-  min-height: 100dvh;
-  padding: 20px 16px 80px;
-  overflow-y: auto;
-  background:
-    radial-gradient(circle at 20% 20%, rgba(59,130,246,0.14), transparent 45%),
-    radial-gradient(circle at 80% 80%, rgba(34,197,94,0.10), transparent 45%),
-    var(--bg);
+body {
+  overflow-x: hidden;
+  overflow-y: auto;      /* allow scrolling by default */
 }
-
-/* ===== SETTINGS PAGE — always scrolls ===== */
-body.settings-page {
-  overflow-y: auto !important;
-  overflow-x: hidden !important;
-  height: auto !important;
-  min-height: 100vh;
-}
+/* Map pages lock the viewport using body.app-body */
+body.app-body { overflow: hidden; }
+/* Landing keeps flex centering + scroll */
+body.landing { display: flex; align-items: center; justify-content: center; min-height: 100vh; min-height: 100dvh; padding: 20px 16px 80px; overflow-y: auto; }
+/* Settings page is fully scrollable */
+body.settings-page { height: auto !important; overflow-y: auto !important; }
 
 /* ============================================================
    LANDING / LOGIN

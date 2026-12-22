@@ -7,11 +7,30 @@
   <link rel="stylesheet" href="css/style.css" />
   <link rel="icon" href="/icon-192.png" type="image/png" />
   <style>
-    body.settings-page {
-      overflow-y: auto !important;
+    /* ---- FORCE the whole page to scroll (override style.css) ---- */
+    html {
       height: auto !important;
-      padding: 20px 16px 100px;
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
     }
+    body.settings-page {
+      height: auto !important;
+      min-height: 100vh;
+      overflow-y: visible !important;
+      overflow-x: hidden !important;
+      padding: 20px 16px 24px;
+      background: #0f172a;
+    }
+    /* Visible custom scrollbar */
+    html::-webkit-scrollbar { width: 12px; }
+    html::-webkit-scrollbar-track { background: #0f172a; }
+    html::-webkit-scrollbar-thumb {
+      background: #475569;
+      border-radius: 6px;
+      border: 2px solid #0f172a;
+    }
+    html::-webkit-scrollbar-thumb:hover { background: #64748b; }
+
     .settings-wrap { max-width: 760px; margin: 0 auto; }
     .settings-card {
       background: #1e293b;
@@ -54,23 +73,18 @@
     .map-choice .name { font-weight: 700; font-size: 0.88rem; }
     .map-choice .desc { font-size: 0.72rem; color: #94a3b8; margin-top: 4px; }
 
-    /* Sticky save bar at bottom */
+    /* Save bar is IN FLOW now (not fixed) so it never covers content */
     .save-bar {
-      position: fixed; bottom: 0; left: 0; right: 0;
-      background: rgba(15, 23, 42, 0.97);
-      border-top: 1px solid #334155;
-      padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
-      display: flex; gap: 10px; justify-content: center;
-      z-index: 1000;
-      backdrop-filter: blur(6px);
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      margin-top: 20px;
+      padding: 14px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 12px;
     }
-    .save-bar .btn { min-width: 120px; }
-
-    /* Custom scrollbar for settings page */
-    ::-webkit-scrollbar { width: 10px; }
-    ::-webkit-scrollbar-track { background: #0f172a; }
-    ::-webkit-scrollbar-thumb { background: #475569; border-radius: 5px; }
-    ::-webkit-scrollbar-thumb:hover { background: #64748b; }
+    .save-bar .btn { min-width: 140px; }
 
     @media (max-width: 520px) {
       .map-choices { grid-template-columns: 1fr; }
@@ -105,11 +119,12 @@
       </p>
       <div id="section-toggles"></div>
     </div>
-  </div>
 
-  <div class="save-bar">
-    <button class="btn ghost" onclick="resetDefaults()">↺ Reset</button>
-    <button class="btn" onclick="saveAllSettings()">💾 Save Settings</button>
+    <!-- Save bar now inside normal flow -->
+    <div class="save-bar">
+      <button class="btn ghost" onclick="resetDefaults()">↺ Reset</button>
+      <button class="btn" onclick="saveAllSettings()">💾 Save Settings</button>
+    </div>
   </div>
 
   <script src="js/auth.js"></script>
